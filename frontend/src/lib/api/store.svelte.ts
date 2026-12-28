@@ -122,6 +122,58 @@ class AppService {
 	currentUser = $state<UserAccount | null>(null);
 	globalSearch = $state<string>('');
 	initialized = $state<boolean>(false);
+	toast = $state<{ message: string; tone: 'success' | 'error' } | null>(null);
+	private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+	showToast(message: string, tone: 'success' | 'error' = 'success'): void {
+		this.toast = { message, tone };
+		if (this.toastTimer) clearTimeout(this.toastTimer);
+		this.toastTimer = setTimeout(() => {
+			this.toast = null;
+			this.toastTimer = null;
+		}, 5000);
+	}
+
+	clearToast(): void {
+		if (this.toastTimer) clearTimeout(this.toastTimer);
+		this.toastTimer = null;
+		this.toast = null;
+	}
+
+	private filenameFromDisposition(header: string | null, fallback: string): string {
+		if (!header) return fallback;
+		const utf8Match = header.match(/filename\*=UTF-8''([^;]+)/i);
+		if (utf8Match?.[1]) {
+			try {
+				return decodeURIComponent(utf8Match[1].trim());
+			} catch {
+				return utf8Match[1].trim();
+			}
+		}
+		const plainMatch = header.match(/filename="?([^";]+)"?/i);
+		return plainMatch?.[1]?.trim() || fallback;
+	}
+
+	private async downloadViaFetch(path: string, fallbackName: string): Promise<string> {
+		const res = await fetch(`${this.apiBase}${path}`, { credentials: 'include' });
+		if (!res.ok) {
+			let msg = `Unduhan gagal (${res.status})`;
+			try {
+				const errBody = await res.json();
+				if (errBody?.detail) msg = String(errBody.detail);
+			} catch {
+				// ignore non-json error body
+			}
+			if (res.status === 401) {
+				this.currentUser = null;
+			}
+			throw new Error(msg);
+		}
+		const blob = await res.blob();
+		const fname = this.filenameFromDisposition(res.headers.get('content-disposition'), fallbackName);
+		triggerDownload(blob, fname);
+		return fname;
+	}
 
 	constructor() {
 		if (browser) {
@@ -971,9 +1023,18 @@ class AppService {
 		};
 	}
 
-	exportScopedTransactions(filter: DashboardFilter, format: 'xlsx' | 'csv'): number {
+	async exportScopedTransactions(filter: DashboardFilter, format: 'xlsx' | 'csv'): Promise<number> {
 		const user = this.requireAuth(['PENGAWASAN', 'PKD']);
 		const rows = this.filterActiveTransactions(filter);
+		const scopeSlug =
+			user.role === 'PENGAWASAN'
+				? (user.section_name ?? 'Pengawasan').replace(/\s+/g, '_')
+				: 'KPP734_Global';
+		const periodSlug = filter.month
+			? `${filter.year}_${String(filter.month).padStart(2, '0')}`
+			: `${filter.year}`;
+		const fallbackName = `Transaksi_PPAT_${scopeSlug}_${periodSlug}.${format}`;
+
 		if (this.isLiveApi) {
 			const params = new URLSearchParams({ format, year: String(filter.year) });
 			if (filter.month) params.set('month', String(filter.month));
@@ -985,31 +1046,34 @@ class AppService {
 			if (filter.objek_kec) params.set('objek_kec', filter.objek_kec);
 			if (filter.anomaly_type) params.set('anomaly_type', filter.anomaly_type);
 			if (filter.search) params.set('search', filter.search);
-			window.location.href = `${this.apiBase}/transactions/export?${params.toString()}`;
-			return rows.length;
+			try {
+				const fname = await this.downloadViaFetch(
+					`/transactions/export?${params.toString()}`,
+					fallbackName
+				);
+				this.showToast(`Download selesai: ${fname} (${rows.length} baris).`, 'success');
+				return rows.length;
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : 'Gagal mengunduh berkas.';
+				this.showToast(msg, 'error');
+				throw err;
+			}
 		}
-		const scopeSlug =
-			user.role === 'PENGAWASAN'
-				? (user.section_name ?? 'Pengawasan').replace(/\s+/g, '_')
-				: 'KPP734_Global';
-		const periodSlug = filter.month
-			? `${filter.year}_${String(filter.month).padStart(2, '0')}`
-			: `${filter.year}`;
-		const fname = `Transaksi_PPAT_${scopeSlug}_${periodSlug}.${format}`;
 
 		if (format === 'xlsx') {
-			exportTransactionsToXlsx(rows, fname);
+			exportTransactionsToXlsx(rows, fallbackName);
 		} else {
-			exportTransactionsToCsv(rows, fname);
+			exportTransactionsToCsv(rows, fallbackName);
 		}
 
 		this.recordAudit(
 			'DATA_EXPORT',
 			'TRANSACTIONS',
 			scopeSlug,
-			`Ekspor ${rows.length} baris transaksi olahan ke ${fname}`
+			`Ekspor ${rows.length} baris transaksi olahan ke ${fallbackName}`
 		);
 		this.persist();
+		this.showToast(`Download selesai: ${fallbackName} (${rows.length} baris).`, 'success');
 		return rows.length;
 	}
 
@@ -1047,13 +1111,23 @@ class AppService {
 			.sort((a, b) => b.version_no - a.version_no);
 	}
 
-	downloadRawSoftCopy(batchId: number): void {
+	async downloadRawSoftCopy(batchId: number): Promise<string> {
 		this.requireAuth(['PKD']);
-		if (this.isLiveApi) {
-			window.location.href = `${this.apiBase}/batches/${batchId}/raw-download`;
-			return;
-		}
 		const batch = this.db.batches.find((b) => b.id === batchId && b.status === 'COMMITTED');
+		if (this.isLiveApi) {
+			try {
+				const fname = await this.downloadViaFetch(
+					`/batches/${batchId}/raw-download`,
+					batch?.original_filename ?? `Laporan_PPAT_${batchId}.xlsx`
+				);
+				this.showToast(`Download selesai: ${fname}`, 'success');
+				return fname;
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : 'Gagal mengunduh berkas asli.';
+				this.showToast(msg, 'error');
+				throw err;
+			}
+		}
 		if (!batch) {
 			throw new Error('Arsip batch tidak ditemukan.');
 		}
@@ -1080,6 +1154,8 @@ class AppService {
 			`Unduh raw soft copy Excel "${batch.original_filename}" (SHA-256 ${batch.file_sha256.slice(0, 10)})`
 		);
 		this.persist();
+		this.showToast(`Download selesai: ${batch.original_filename}`, 'success');
+		return batch.original_filename;
 	}
 
 	// ==================== MASTER PPAT & ASSIGNMENT (/api/v1/ppat/*) ====================

@@ -366,3 +366,18 @@
 		</div>
 	</div>
 {/if}
+
+{#if appService.toast}
+	<div
+		role={appService.toast.tone === 'error' ? 'alert' : 'status'}
+		style="position: fixed; right: 20px; bottom: 20px; z-index: 90; max-width: min(420px, calc(100vw - 32px)); display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 10px; box-shadow: 0 10px 30px rgba(6, 31, 73, 0.18); background: {appService.toast.tone === 'error' ? 'var(--pill-negative-bg)' : 'var(--navy)'}; color: {appService.toast.tone === 'error' ? 'var(--pill-negative-ink)' : '#ffffff'}; font-size: 13px; font-weight: 500;"
+	>
+		<span>{appService.toast.message}</span>
+		<button
+			type="button"
+			aria-label="Tutup notifikasi"
+			onclick={() => appService.clearToast()}
+			style="margin-left: auto; background: transparent; color: inherit; font-size: 16px; line-height: 1; cursor: pointer; padding: 2px 4px; opacity: 0.85;"
+		>×</button>
+	</div>
+{/if}

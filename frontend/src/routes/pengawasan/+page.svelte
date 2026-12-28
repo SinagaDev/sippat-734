@@ -209,10 +209,15 @@
 		};
 	});
 
-	function handleExport(fmt: 'xlsx' | 'csv') {
-		const count = appService.exportScopedTransactions(filter, fmt);
-		exportBanner = `Berhasil mengekspor ${formatInt(count)} baris transaksi naungan ke berkas .${fmt}.`;
-		setTimeout(() => (exportBanner = ''), 4500);
+	async function handleExport(fmt: 'xlsx' | 'csv') {
+		try {
+			const count = await appService.exportScopedTransactions(filter, fmt);
+			exportBanner = `Download selesai: ${formatInt(count)} baris transaksi naungan (.${fmt}).`;
+			setTimeout(() => (exportBanner = ''), 4500);
+		} catch (err) {
+			exportBanner = '';
+			void err;
+		}
 	}
 
 	function openAnomalyList(type: DashboardFilter['anomaly_type']) {

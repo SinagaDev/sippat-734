@@ -131,10 +131,15 @@
 		Math.max(...(scopedBreakdowns?.byPpat.map((p) => p.share_pct) ?? [1]), 1)
 	);
 
-	function handleGlobalExport(fmt: 'xlsx' | 'csv') {
-		const n = appService.exportScopedTransactions(filter, fmt);
-		exportInfo = `Berhasil menarik ${formatInt(n)} baris transaksi ke berkas .${fmt}.`;
-		setTimeout(() => (exportInfo = ''), 4000);
+	async function handleGlobalExport(fmt: 'xlsx' | 'csv') {
+		try {
+			const n = await appService.exportScopedTransactions(filter, fmt);
+			exportInfo = `Download selesai: ${formatInt(n)} baris transaksi (.${fmt}).`;
+			setTimeout(() => (exportInfo = ''), 4000);
+		} catch (err) {
+			exportInfo = '';
+			void err;
+		}
 	}
 </script>
 

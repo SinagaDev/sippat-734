@@ -180,10 +180,22 @@ def test_pkd_raw_download_versions_and_assign_ppat(client: TestClient):
     actions = {log["action"] for log in logs}
     assert {"UPLOAD_COMMIT", "PPAT_ASSIGN", "RAW_DOWNLOAD"}.issubset(actions)
 
-    # Export XLSX works
+    # Export XLSX works and matches exact PMK 261/2016 Format template (A..AA)
     exp_xlsx = client.get("/api/v1/transactions/export?format=xlsx&year=2026&month=11")
     assert exp_xlsx.status_code == 200
     assert exp_xlsx.content[:2] == b"PK"
+    wb_exp = openpyxl.load_workbook(io.BytesIO(exp_xlsx.content))
+    ws_exp = wb_exp["Format"]
+    assert ws_exp.max_column == 27
+    assert ws_exp.freeze_panes == "A8"
+    assert ws_exp.auto_filter.ref == "A7:AA7"
+    assert [ws_exp.cell(7, c).value for c in range(1, 28)] == [f"({i})" for i in range(5, 32)]
+    assert ws_exp["A5"].value == "NO."
+    assert ws_exp["B5"].value == "AKTA"
+    assert ws_exp["E5"].value == "IDENTITAS PENJUAL"
+    assert ws_exp["J5"].value == "IDENTITAS PEMBELI"
+    assert ws_exp["X5"].value == "BUKTI PENYETORAN"
+    assert ws_exp["AA5"].value == "KET"
 
 
 def test_uat1_sha256_integrity_and_no_double_counting(client: TestClient):

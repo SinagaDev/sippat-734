@@ -929,46 +929,25 @@ export function exportTransactionsToCsv(rows: PPATTransaction[], filename: strin
 }
 
 export function exportTransactionsToXlsx(rows: PPATTransaction[], filename: string): void {
-	const data = rows.map((r) => {
-		const flags: string[] = [];
-		if (r.flag_below_njop) flags.push('< NJOP');
-		if (r.flag_missing_ntpn) flags.push('Tanpa NTPN');
-		if (r.flag_tax_rate_mismatch) flags.push('Tarif PPh != 2.5%');
-		if (r.flag_out_of_period) flags.push('Luar Periode');
+	const uniquePpats = new Map(rows.map((r) => [r.ppat_id, r]));
+	const nama =
+		uniquePpats.size === 1
+			? rows[0].ppat_nama
+			: uniquePpats.size > 1
+				? `Gabungan (${uniquePpats.size} PPAT)`
+				: 'Belum ada data';
+	const nik = uniquePpats.size === 1 ? rows[0].ppat_nik : uniquePpats.size > 1 ? 'Semua NIK' : '-';
+	const months = new Set(rows.map((r) => r.period_month));
+	const years = new Set(rows.map((r) => r.period_year));
+	const periodMonth = months.size === 1 ? rows[0].period_month : 1;
+	const periodYear = years.size === 1 ? rows[0].period_year : new Date().getFullYear();
 
-		return {
-			Periode: `${monthLabel(r.period_month)} ${r.period_year}`,
-			'NIK Notaris': r.ppat_nik,
-			'Nama PPAT': r.ppat_nama,
-			'Seksi Pengawasan': r.section_name ?? 'Belum Di-assign',
-			'No. Akta': r.no_akta,
-			'Tgl Akta': r.tgl_akta,
-			'Jenis Transaksi': r.jenis_transaksi,
-			'Nama Penjual': r.penjual_nama,
-			'NPWP/NIK Penjual': r.penjual_npwp_nik ?? '',
-			'Nama Pembeli': r.pembeli_nama,
-			'NPWP/NIK Pembeli': r.pembeli_npwp_nik ?? '',
-			'Kecamatan Objek': r.objek_kec ?? '',
-			'Desa/Kel Objek': r.objek_desa_kel ?? '',
-			'Luas Tanah (m2)': r.luas_tanah_m2,
-			'Luas Bangunan (m2)': r.luas_bangunan_m2,
-			NOP: r.nop ?? '',
-			'Total NJOP (Rp)': r.total_njop,
-			'Nilai Pengalihan (Rp)': r.nilai_pengalihan,
-			NTPN: r.ntpn ?? '',
-			'Tgl Setor': r.tgl_penyetoran ?? '',
-			'Jumlah Setoran (Rp)': r.jumlah_setoran,
-			'Rasio PPh (%)': r.tax_ratio_pct ?? '',
-			'Status Audit': flags.join('; ') || 'Normal'
-		};
-	});
-
-	const ws = XLSX.utils.json_to_sheet(data);
-	const wb = XLSX.utils.book_new();
-	XLSX.utils.book_append_sheet(wb, ws, 'Data_Olahan_PPAT');
-	const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-	const blob = new Blob([out], {
-		type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+	const blob = buildRawTemplateWorkbookBlob({
+		nama_notaris: nama,
+		nik_notaris: nik,
+		period_month: periodMonth,
+		period_year: periodYear,
+		rows
 	});
 	triggerDownload(blob, filename);
 }

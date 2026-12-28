@@ -687,17 +687,37 @@ def parse_workbook_bytes(
 def build_raw_excel_bytes(
     nama_notaris: str,
     nik_notaris: str,
-    period_month: int,
+    period_month: int | None,
     period_year: int,
     rows: list[dict[str, Any]],
 ) -> bytes:
-    """Generate a valid template .xlsx (used for seeded sample batches lacking an uploaded file)."""
+    """Generate exact PMK 261/PMK.03/2016 Format sheet (.xlsx, columns A..AA)."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Format"
+
+    thin = Side(style="thin", color="8FA3BD")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    font_bold = Font(name="Calibri", size=10, bold=True, color="000000")
+    font_num_hdr = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_data = Font(name="Calibri", size=10, color="000000")
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    left = Alignment(horizontal="left", vertical="center", wrap_text=False)
+    right = Alignment(horizontal="right", vertical="center", wrap_text=False)
+
+    fill_blue_light = PatternFill("solid", fgColor="9CC2E5")
+    fill_orange = PatternFill("solid", fgColor="F4B083")
+    fill_green = PatternFill("solid", fgColor="A8D08D")
+    fill_yellow = PatternFill("solid", fgColor="FFD965")
+    fill_cyan = PatternFill("solid", fgColor="00B0F0")
+    fill_num_hdr = PatternFill("solid", fgColor="2E75B5")
+
+    bulan_text = month_label(period_month) if period_month else "Semua Bulan"
     ws.append(["NAMA NOTARIS", None, nama_notaris])
-    ws.append(["NIK NOTARIS", None, nik_notaris])
-    ws.append(["BULAN LAPORAN", None, month_label(period_month), None, "TAHUN LAPORAN", period_year])
+    ws.append(["NIK NOTARIS", None, str(nik_notaris)])
+    ws.append(["BULAN LAPORAN", None, bulan_text, None, "TAHUN LAPORAN", period_year])
     ws.append([])
     ws.append([
         "NO.", "AKTA", None, "JENIS TRANSAKSI",
@@ -715,16 +735,105 @@ def build_raw_excel_bytes(
         "TANAH", "BANGUNAN", None, "NTPN", "TGL PENYETORAN", "JUMLAH", None,
     ])
     ws.append([f"({i})" for i in range(5, 32)])
-    for r in rows:
-        ws.append([
-            r["row_no"], r["no_akta"], r["tgl_akta"], r["jenis_transaksi"],
-            r["penjual_nama"], r["penjual_npwp_nik"], r["penjual_alamat"], r["penjual_desa_kel"], r["penjual_kec"],
-            r["pembeli_nama"], r["pembeli_npwp_nik"], r["pembeli_alamat"], r["pembeli_desa_kel"], r["pembeli_kec"],
-            r["objek_alamat"], r["objek_desa_kel"], r["objek_kec"],
-            r["luas_tanah_m2"], r["luas_bangunan_m2"], r["nop"],
+
+    merges = [
+        "A1:B1", "C1:F1", "A2:B2", "C2:F2", "A3:B3", "C3:D3",
+        "A5:A6", "B5:C5", "D5:D6", "E5:I5", "J5:N5",
+        "O5:O6", "P5:P6", "Q5:Q6", "R5:S5", "T5:T6",
+        "U5:V5", "W5:W6", "X5:Z5", "AA5:AA6",
+    ]
+    for rng in merges:
+        ws.merge_cells(rng)
+
+    # Style metadata rows 1..3
+    for r_idx in (1, 2, 3):
+        for c_idx in range(1, 7):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.fill = fill_blue_light
+            cell.font = font_bold
+            cell.border = border
+            cell.alignment = left if c_idx in (1, 3, 6) else center
+    ws["C2"].number_format = "@"
+
+    # Style header rows 5..6 matching exact template color blocks
+    for c_idx in range(1, 28):
+        if c_idx <= 4:
+            hdr_fill = fill_blue_light
+        elif c_idx <= 9:
+            hdr_fill = fill_orange
+        elif c_idx <= 14:
+            hdr_fill = fill_green
+        elif c_idx <= 19:
+            hdr_fill = fill_yellow
+        else:
+            hdr_fill = fill_cyan
+        for r_idx in (5, 6):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.fill = hdr_fill
+            cell.font = font_bold
+            cell.alignment = center
+            cell.border = border
+
+    # Style column index row 7: (5)..(31)
+    for c_idx in range(1, 28):
+        cell = ws.cell(row=7, column=c_idx)
+        cell.fill = fill_num_hdr
+        cell.font = font_num_hdr
+        cell.alignment = center
+        cell.border = border
+
+    ws.row_dimensions[5].height = 24
+    ws.row_dimensions[6].height = 24
+    ws.row_dimensions[7].height = 18
+
+    text_cols = {2, 6, 11, 20, 24}  # NO. AKTA, NPWP/NIK penjual & pembeli, NOP, NTPN
+    num_cols = {18, 19, 21, 22, 23, 26}  # LUAS, NJOP, NILAI PENGALIHAN, JUMLAH
+    date_cols = {3, 25}  # TGL AKTA, TGL PENYETORAN
+
+    for idx, r in enumerate(rows, start=1):
+        row_vals = [
+            idx, r["no_akta"], r["tgl_akta"], r["jenis_transaksi"],
+            r["penjual_nama"], r["penjual_npwp_nik"] or "", r["penjual_alamat"] or "", r["penjual_desa_kel"] or "", r["penjual_kec"] or "",
+            r["pembeli_nama"], r["pembeli_npwp_nik"] or "", r["pembeli_alamat"] or "", r["pembeli_desa_kel"] or "", r["pembeli_kec"] or "",
+            r["objek_alamat"] or "", r["objek_desa_kel"] or "", r["objek_kec"] or "",
+            r["luas_tanah_m2"], r["luas_bangunan_m2"], r["nop"] or "",
             r["njop_tanah"], r["njop_bangunan"], r["nilai_pengalihan"],
-            r["ntpn"], r["tgl_penyetoran"], r["jumlah_setoran"], r["keterangan"],
-        ])
+            r["ntpn"] or "", r["tgl_penyetoran"] or "", r["jumlah_setoran"], r["keterangan"] or "",
+        ]
+        ws.append(row_vals)
+        excel_row = 7 + idx
+        for c_idx in range(1, 28):
+            cell = ws.cell(row=excel_row, column=c_idx)
+            cell.font = font_data
+            cell.border = border
+            if c_idx == 1:
+                cell.alignment = center
+                cell.number_format = "0"
+            elif c_idx in num_cols:
+                cell.alignment = right
+                cell.number_format = "#,##0"
+            elif c_idx in text_cols:
+                cell.alignment = left
+                cell.number_format = "@"
+            elif c_idx in date_cols:
+                cell.alignment = center
+                cell.number_format = "@"
+            else:
+                cell.alignment = left
+
+    widths = {
+        "A": 6, "B": 16, "C": 13, "D": 18,
+        "E": 24, "F": 20, "G": 28, "H": 16, "I": 16,
+        "J": 24, "K": 20, "L": 28, "M": 16, "N": 16,
+        "O": 28, "P": 16, "Q": 16, "R": 12, "S": 12,
+        "T": 24, "U": 16, "V": 16, "W": 18, "X": 20, "Y": 15, "Z": 16, "AA": 24,
+    }
+    for col_letter, width in widths.items():
+        ws.column_dimensions[col_letter].width = width
+
+    ws.freeze_panes = "A8"
+    ws.auto_filter.ref = "A7:AA7"
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

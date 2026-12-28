@@ -174,10 +174,15 @@
 		return sorting[0].desc ? '↓' : '↑';
 	}
 
-	function handleExport(fmt: 'xlsx' | 'csv') {
-		const count = appService.exportScopedTransactions(activeFilter, fmt);
-		exportMsg = `Diekspor ${formatInt(count)} baris transaksi ke berkas .${fmt}.`;
-		setTimeout(() => (exportMsg = ''), 4000);
+	async function handleExport(fmt: 'xlsx' | 'csv') {
+		try {
+			const count = await appService.exportScopedTransactions(activeFilter, fmt);
+			exportMsg = `Download selesai: ${formatInt(count)} baris transaksi (.${fmt}).`;
+			setTimeout(() => (exportMsg = ''), 4000);
+		} catch (err) {
+			exportMsg = '';
+			void err;
+		}
 	}
 
 	function statusPill(r: PPATTransaction): { label: string; cls: string } {

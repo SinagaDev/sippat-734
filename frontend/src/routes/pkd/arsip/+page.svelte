@@ -20,10 +20,15 @@
 			: []
 	);
 
-	function handleRawDownload(b: ReportBatch) {
-		appService.downloadRawSoftCopy(b.id);
-		feedback = `Mengunduh berkas Excel asli "${b.original_filename}" (SHA-256 ${b.file_sha256.slice(0, 12)}…).`;
-		setTimeout(() => (feedback = ''), 4500);
+	async function handleRawDownload(b: ReportBatch) {
+		try {
+			await appService.downloadRawSoftCopy(b.id);
+			feedback = `Download selesai: "${b.original_filename}" (SHA-256 ${b.file_sha256.slice(0, 12)}…).`;
+			setTimeout(() => (feedback = ''), 4500);
+		} catch (err) {
+			feedback = '';
+			void err;
+		}
 	}
 
 	async function copyHash(hash: string) {
@@ -49,9 +54,15 @@
 		<button
 			type="button"
 			class="btn btn-primary"
-			onclick={() => {
-				const n = appService.exportScopedTransactions({ year: 2026, month: null, section_ids: sectionFilter }, 'xlsx');
-				feedback = `Berhasil menarik ${formatInt(n)} baris transaksi olahan tahun 2026 (.xlsx).`;
+			onclick={async () => {
+				try {
+					const n = await appService.exportScopedTransactions({ year: 2026, month: null, section_ids: sectionFilter }, 'xlsx');
+					feedback = `Download selesai: ${formatInt(n)} baris transaksi tahun 2026 (.xlsx).`;
+					setTimeout(() => (feedback = ''), 4500);
+				} catch (err) {
+					feedback = '';
+					void err;
+				}
 			}}
 		>
 			Ekspor Excel 2026

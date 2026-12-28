@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..config import settings
 from ..database import get_db
-from ..excel_engine import JENIS_TRANSAKSI_LABELS, MONTH_SHORT_ID, month_label
+from ..excel_engine import JENIS_TRANSAKSI_LABELS, MONTH_SHORT_ID, build_raw_excel_bytes, month_label
 from ..models import PPATMaster, PPATTransaction, ReportBatch, Section, User
 from ..security import get_client_ip, record_audit, require_roles
 from ..serializers import serialize_batch, serialize_transaction
@@ -402,83 +402,98 @@ def export_transactions(
     period_slug = f"{year}_{month:02d}" if month else str(year)
     filename = f"Transaksi_PPAT_{scope_slug}_{period_slug}.{format}"
 
-    headers = [
-        "Periode", "NIK Notaris", "Nama PPAT", "Seksi Pengawasan", "No. Urut", "No. Akta",
-        "Tgl Akta", "Jenis Transaksi", "Nama Penjual", "NPWP/NIK Penjual", "Nama Pembeli",
-        "NPWP/NIK Pembeli", "Alamat Objek", "Desa/Kel Objek", "Kecamatan Objek",
-        "Luas Tanah (m2)", "Luas Bangunan (m2)", "NOP", "NJOP Tanah (Rp)", "NJOP Bangunan (Rp)",
-        "Total NJOP (Rp)", "Nilai Pengalihan (Rp)", "NTPN", "Tgl Penyetoran",
-        "Jumlah Setoran (Rp)", "Rasio PPh (%)", "Status Audit",
-    ]
-
-    def _row_vals(r: PPATTransaction) -> list:
-        flags = []
-        if r.flag_below_njop:
-            flags.append("< NJOP")
-        if r.flag_missing_ntpn:
-            flags.append("Tanpa NTPN")
-        if r.flag_tax_rate_mismatch:
-            flags.append("Tarif PPh != 2.5%")
-        if r.flag_out_of_period:
-            flags.append("Luar Periode")
-        return [
-            f"{r.period_year}-{r.period_month:02d}",
-            r.ppat.nik_notaris,
-            r.ppat.nama_notaris,
-            r.ppat.assigned_section.name if r.ppat.assigned_section else "Belum Di-assign",
-            r.row_no,
-            r.no_akta,
-            r.tgl_akta,
-            r.jenis_transaksi,
-            r.penjual_nama,
-            r.penjual_npwp_nik or "",
-            r.pembeli_nama,
-            r.pembeli_npwp_nik or "",
-            r.objek_alamat or "",
-            r.objek_desa_kel or "",
-            r.objek_kec or "",
-            float(r.luas_tanah_m2),
-            float(r.luas_bangunan_m2),
-            r.nop or "",
-            float(r.njop_tanah),
-            float(r.njop_bangunan),
-            float(r.total_njop),
-            float(r.nilai_pengalihan),
-            r.ntpn or "",
-            r.tgl_penyetoran or "",
-            float(r.jumlah_setoran),
-            float(r.tax_ratio_pct) if r.tax_ratio_pct is not None else "",
-            "; ".join(flags) if flags else "Normal",
-        ]
-
     record_audit(db, user, "DATA_EXPORT", "TRANSACTIONS", scope_slug, f"Ekspor {len(rows)} baris transaksi olahan ke {filename}", get_client_ip(request))
     db.commit()
 
+    dict_rows = [
+        {
+            "row_no": idx,
+            "no_akta": r.no_akta,
+            "tgl_akta": r.tgl_akta,
+            "jenis_transaksi": r.jenis_transaksi,
+            "penjual_nama": r.penjual_nama,
+            "penjual_npwp_nik": r.penjual_npwp_nik or "",
+            "penjual_alamat": r.penjual_alamat or "",
+            "penjual_desa_kel": r.penjual_desa_kel or "",
+            "penjual_kec": r.penjual_kec or "",
+            "pembeli_nama": r.pembeli_nama,
+            "pembeli_npwp_nik": r.pembeli_npwp_nik or "",
+            "pembeli_alamat": r.pembeli_alamat or "",
+            "pembeli_desa_kel": r.pembeli_desa_kel or "",
+            "pembeli_kec": r.pembeli_kec or "",
+            "objek_alamat": r.objek_alamat or "",
+            "objek_desa_kel": r.objek_desa_kel or "",
+            "objek_kec": r.objek_kec or "",
+            "luas_tanah_m2": float(r.luas_tanah_m2),
+            "luas_bangunan_m2": float(r.luas_bangunan_m2),
+            "nop": r.nop or "",
+            "njop_tanah": float(r.njop_tanah),
+            "njop_bangunan": float(r.njop_bangunan),
+            "nilai_pengalihan": float(r.nilai_pengalihan),
+            "ntpn": r.ntpn or "",
+            "tgl_penyetoran": r.tgl_penyetoran or "",
+            "jumlah_setoran": float(r.jumlah_setoran),
+            "keterangan": r.keterangan or "",
+        }
+        for idx, r in enumerate(rows, start=1)
+    ]
+
     if format == "csv":
+        csv_headers = [
+            "NO.", "NO. AKTA", "TGL AKTA", "JENIS TRANSAKSI",
+            "PENJUAL NAMA", "PENJUAL NPWP/NIK", "PENJUAL ALAMAT", "PENJUAL DESA/KEL", "PENJUAL KEC",
+            "PEMBELI NAMA", "PEMBELI NPWP/NIK", "PEMBELI ALAMAT", "PEMBELI DESA/KEL", "PEMBELI KEC",
+            "ALAMAT TANAH/BANGUNAN", "DESA/KEL TANAH BANGUNAN", "KEC TANAH BANGUNAN",
+            "LUAS TANAH", "LUAS BANGUNAN", "NOP", "NJOP TANAH", "NJOP BANGUNAN",
+            "NILAI PENGALIHAN", "NTPN", "TGL PENYETORAN", "JUMLAH", "KET",
+        ]
         buf = io.StringIO()
         buf.write("\ufeff")
         writer = csv.writer(buf)
-        writer.writerow(headers)
-        for r in rows:
-            vals = _row_vals(r)
-            vals[1] = f"'{vals[1]}"  # preserve 16-digit NIK leading zero in Excel
-            writer.writerow(vals)
+        writer.writerow(csv_headers)
+        for d in dict_rows:
+            writer.writerow([
+                d["row_no"], d["no_akta"], d["tgl_akta"], d["jenis_transaksi"],
+                d["penjual_nama"], f"'{d['penjual_npwp_nik']}" if d["penjual_npwp_nik"] else "",
+                d["penjual_alamat"], d["penjual_desa_kel"], d["penjual_kec"],
+                d["pembeli_nama"], f"'{d['pembeli_npwp_nik']}" if d["pembeli_npwp_nik"] else "",
+                d["pembeli_alamat"], d["pembeli_desa_kel"], d["pembeli_kec"],
+                d["objek_alamat"], d["objek_desa_kel"], d["objek_kec"],
+                d["luas_tanah_m2"], d["luas_bangunan_m2"], f"'{d['nop']}" if d["nop"] else "",
+                d["njop_tanah"], d["njop_bangunan"], d["nilai_pengalihan"],
+                f"'{d['ntpn']}" if d["ntpn"] else "", d["tgl_penyetoran"], d["jumlah_setoran"], d["keterangan"],
+            ])
         return StreamingResponse(
             iter([buf.getvalue().encode("utf-8")]),
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
         )
 
-    wb = openpyxl.Workbook(write_only=True)
-    ws = wb.create_sheet("Data_Olahan_PPAT")
-    ws.append(headers)
-    for r in rows:
-        ws.append(_row_vals(r))
-    out = io.BytesIO()
-    wb.save(out)
-    out.seek(0)
+    unique_ppats = {r.ppat_id: r.ppat for r in rows}
+    if len(unique_ppats) == 1:
+        only_ppat = next(iter(unique_ppats.values()))
+        meta_nama = only_ppat.nama_notaris
+        meta_nik = only_ppat.nik_notaris
+    elif len(unique_ppats) > 1:
+        meta_nama = f"Gabungan ({len(unique_ppats)} PPAT)"
+        meta_nik = "Semua NIK"
+    elif ppat_id is not None:
+        picked = db.get(PPATMaster, ppat_id)
+        meta_nama = picked.nama_notaris if picked else "-"
+        meta_nik = picked.nik_notaris if picked else "-"
+    else:
+        meta_nama = "-"
+        meta_nik = "-"
+
+    xlsx_bytes = build_raw_excel_bytes(
+        nama_notaris=meta_nama,
+        nik_notaris=meta_nik,
+        period_month=month,
+        period_year=year,
+        rows=dict_rows,
+    )
     return StreamingResponse(
-        out,
+        io.BytesIO(xlsx_bytes),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )
