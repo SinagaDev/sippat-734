@@ -485,6 +485,21 @@ def test_pkd_user_role_password_and_delete(client: TestClient):
     assert all(x["id"] != uid2 for x in client.get("/api/v1/admin/users").json())
 
 
+def test_bootstrap_recovers_missing_mapping_template(client: TestClient):
+    from sqlalchemy import delete
+    from app.database import SessionLocal
+    from app.models import MappingTemplate
+
+    with SessionLocal() as db:
+        db.execute(delete(MappingTemplate))
+        db.commit()
+
+    _login(client, "pkd")
+    res = client.get("/api/v1/bootstrap")
+    assert res.status_code == 200, res.text
+    assert res.json()["template"]["name"].startswith("Template Baku")
+
+
 def test_multi_section_scope(client: TestClient):
     _login(client, "pkd")
     url = "/api/v1/dashboard/summary"

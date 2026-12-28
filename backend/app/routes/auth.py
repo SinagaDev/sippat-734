@@ -24,6 +24,7 @@ from ..security import (
     set_session_cookie,
     verify_password,
 )
+from ..seed import ensure_default_template
 from ..serializers import (
     serialize_assignment_history,
     serialize_audit_log,
@@ -96,6 +97,9 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     """Role-scoped initial state hydration for the SvelteKit client (never leaks cross-section data)."""
     loaded_user = db.scalar(select(User).options(joinedload(User.section)).where(User.id == user.id)) or user
     tpl = db.scalar(select(MappingTemplate).options(joinedload(MappingTemplate.updater)).where(MappingTemplate.is_default.is_(True)))
+    if not tpl:
+        ensure_default_template(db, updated_by=user.id if user.role == "PKD" else None)
+        tpl = db.scalar(select(MappingTemplate).options(joinedload(MappingTemplate.updater)).where(MappingTemplate.is_default.is_(True)))
     if not tpl:
         raise HTTPException(status_code=500, detail="Default mapping template belum tersedia.")
 

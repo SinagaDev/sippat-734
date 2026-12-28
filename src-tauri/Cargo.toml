@@ -1,6 +1,6 @@
 [package]
 name = "sippat-734"
-version = "1.0.4"
+version = "1.0.5"
 description = "SIPPAT 734 — Aplikasi Laporan Bulanan PPAT KPP Pratama Batulicin"
 edition = "2021"
 

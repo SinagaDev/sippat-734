@@ -18,6 +18,7 @@ from ..excel_engine import (
 from ..models import MappingTemplate, PPATMaster, PPATTransaction, ReportBatch, User, utcnow
 from ..schemas import UploadRemapRequest
 from ..security import get_client_ip, record_audit, require_roles
+from ..seed import ensure_default_template
 from ..serializers import serialize_batch
 
 router = APIRouter(tags=["uploads"])
@@ -36,10 +37,7 @@ def _serialize_staging(batch: ReportBatch, existing_ppat: PPATMaster | None) -> 
 
 
 def _get_default_template(db: Session) -> MappingTemplate:
-    tpl = db.scalar(select(MappingTemplate).where(MappingTemplate.is_default.is_(True)))
-    if not tpl:
-        raise HTTPException(status_code=500, detail="Template pemetaan default tidak ditemukan.")
-    return tpl
+    return ensure_default_template(db)
 
 
 def _get_batch_full(db: Session, batch_id: int) -> ReportBatch | None:

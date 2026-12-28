@@ -79,6 +79,36 @@ def _standard_mappings() -> list[dict]:
     ]
 
 
+def ensure_default_template(db: Session, updated_by: int | None = None) -> MappingTemplate:
+    tpl = db.scalar(
+        select(MappingTemplate).where(MappingTemplate.is_default.is_(True))
+    )
+    if tpl:
+        return tpl
+    existing_any = db.scalar(select(MappingTemplate).order_by(MappingTemplate.id.asc()))
+    if existing_any:
+        existing_any.is_default = True
+        db.commit()
+        db.refresh(existing_any)
+        return existing_any
+    tpl = MappingTemplate(
+        name="Template Baku PMK 261/PMK.03/2016 (KPP 734)",
+        sheet_name="Format",
+        header_row_index=5,
+        data_start_row=8,
+        pph_rate_pct=2.5,
+        pph_tolerance_pct=0.05,
+        ntpn_exempt_codes_json=["APHT", "WARIS"],
+        column_map_json=DEFAULT_ALIASES,
+        is_default=True,
+        updated_by=updated_by,
+    )
+    db.add(tpl)
+    db.commit()
+    db.refresh(tpl)
+    return tpl
+
+
 def ensure_seed_data(db: Session) -> None:
     sections = [
         Section(code="PELAYANAN", name="Seksi Pelayanan", section_type="PELAYANAN"),
@@ -98,7 +128,8 @@ def ensure_seed_data(db: Session) -> None:
                 db.add(section)
         db.flush()
         sec_by_code = {s.code.upper(): s for s in db.scalars(select(Section)).all()}
-        existing_usernames = {u.username.lower() for u in db.scalars(select(User)).all()}
+        existing_users = list(db.scalars(select(User)).all())
+        existing_usernames = {u.username.lower() for u in existing_users}
         extra_pw_hash = None
         for uname, fname, nip, sec_code in (
             ("pengawasan4", "Akun Seksi Pengawasan IV", None, "PENGAWASAN_4"),
@@ -118,6 +149,8 @@ def ensure_seed_data(db: Session) -> None:
                     )
                 )
         db.commit()
+        pkd_existing = next((u.id for u in existing_users if u.role == "PKD"), None)
+        ensure_default_template(db, updated_by=pkd_existing)
         return
 
     db.add_all(sections)
@@ -138,20 +171,7 @@ def ensure_seed_data(db: Session) -> None:
     db.flush()
     pkd_user, pel_user = users[0], users[1]
 
-    tpl = MappingTemplate(
-        name="Template Baku PMK 261/PMK.03/2016 (KPP 734)",
-        sheet_name="Format",
-        header_row_index=5,
-        data_start_row=8,
-        pph_rate_pct=2.5,
-        pph_tolerance_pct=0.05,
-        ntpn_exempt_codes_json=["APHT", "WARIS"],
-        column_map_json=DEFAULT_ALIASES,
-        is_default=True,
-        updated_by=pkd_user.id,
-    )
-    db.add(tpl)
-    db.flush()
+    ensure_default_template(db, updated_by=pkd_user.id)
 
     if not settings.SEED_DEMO_DATA:
         db.commit()
