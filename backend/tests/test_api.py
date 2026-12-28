@@ -41,10 +41,32 @@ def _login(client: TestClient, username: str, password: str = "batulicin734"):
 
 
 def test_health_and_auth_enforcement(client: TestClient):
-    assert client.get("/api/v1/health").status_code == 200
+    h = client.get("/api/v1/health")
+    assert h.status_code == 200
+    assert h.json()["database"] in ("sqlite", "mysql")
     client.cookies.clear()
     assert client.get("/api/v1/auth/me").status_code == 401
     assert client.get("/api/v1/dashboard/summary").status_code == 401
+
+
+def test_auto_database_url_resolution(monkeypatch):
+    import app.database as db_mod
+
+    orig_ensure = db_mod._ensure_mysql_database
+    with pytest.raises(ValueError):
+        orig_ensure("mysql+pymysql://root:@127.0.0.1:3306/bad;db")
+
+    called = []
+    monkeypatch.setattr(db_mod, "_try_start_xampp_mysql", lambda h, p: called.append((h, p)))
+    monkeypatch.setattr(db_mod, "_ensure_mysql_database", lambda url, timeout=3: None)
+    assert db_mod._resolve_database_url("auto") == db_mod.DEFAULT_XAMPP_URL
+    assert called == [("127.0.0.1", 3306)]
+
+    def _boom(url, timeout=3):
+        raise RuntimeError("mysql down")
+
+    monkeypatch.setattr(db_mod, "_ensure_mysql_database", _boom)
+    assert db_mod._resolve_database_url("auto").startswith("sqlite:///")
 
 
 def test_uat1_upload_sample_excel_and_auto_create_ppat(client: TestClient):

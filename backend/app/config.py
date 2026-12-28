@@ -25,7 +25,7 @@ def _ensure_frozen_env(root: Path) -> None:
     env_file = root / ".env"
     if env_file.exists():
         return
-    # Default to SQLite so first launch works out-of-the-box; uncomment MySQL line for phpMyAdmin/XAMPP.
+    # auto = detect/start XAMPP MySQL & create db sippat734 automatically; fallback to SQLite if unavailable.
     env_file.write_text(
         "\n".join(
             [
@@ -33,8 +33,9 @@ def _ensure_frozen_env(root: Path) -> None:
                 f"APP_SECRET_KEY={os.urandom(24).hex()}",
                 "HOST=0.0.0.0",
                 "PORT=8000",
-                "DATABASE_URL=sqlite:///./data/sippat734.db",
+                "DATABASE_URL=auto",
                 "# DATABASE_URL=mysql+pymysql://root:@127.0.0.1:3306/sippat734?charset=utf8mb4",
+                "# DATABASE_URL=sqlite:///./data/sippat734.db",
                 "RAW_UPLOAD_DIR=./data/raw_uploads",
                 "COOKIE_SECURE=false",
                 "COOKIE_SAMESITE=lax",

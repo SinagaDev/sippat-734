@@ -30,13 +30,17 @@ Prasyarat: Node.js 22+, Python 3.12+, Rust stable (`x86_64-pc-windows-msvc`), Vi
 Saat pertama kali dijalankan, aplikasi otomatis membuat file konfigurasi di:
 `%LOCALAPPDATA%\SIPPAT734\.env`
 
-Default menggunakan **SQLite** (langsung jalan tanpa setup database). Untuk memakai **MySQL (phpMyAdmin/XAMPP/Laragon)**:
-1. Buat database `sippat734` di phpMyAdmin (`utf8mb4_unicode_ci`).
-2. Edit `%LOCALAPPDATA%\SIPPAT734\.env`:
-   ```env
-   DATABASE_URL=mysql+pymysql://root:@127.0.0.1:3306/sippat734?charset=utf8mb4
-   ```
-3. Restart aplikasi SIPPAT 734.
+Default menggunakan `DATABASE_URL=auto`:
+1. Otomatis mendeteksi **XAMPP MySQL** (`127.0.0.1:3306`, user `root`, tanpa password).
+2. Jika `C:\xampp\mysql\bin\mysqld.exe` ada tapi belum menyala, aplikasi otomatis menjalankannya.
+3. Otomatis membuat database `sippat734` (`utf8mb4_unicode_ci`), semua tabel, dan akun awal — sehingga langsung muncul di **phpMyAdmin**.
+4. Jika XAMPP/MySQL tidak ditemukan atau root memakai password, otomatis fallback ke **SQLite** agar aplikasi tetap bisa dibuka (cek mode DB aktif di `http://127.0.0.1:8000/api/v1/health`).
+
+Jika MySQL memakai user/password atau host khusus, edit `%LOCALAPPDATA%\SIPPAT734\.env`:
+```env
+DATABASE_URL=mysql+pymysql://user:password@127.0.0.1:3306/sippat734?charset=utf8mb4
+```
+lalu restart aplikasi.
 
 Selama aplikasi aktif di server, pegawai lain di jaringan domain kantor tetap bisa mengakses melalui browser di `http://<IP-SERVER>:8000`.
 

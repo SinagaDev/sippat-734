@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from .config import settings
-from .database import Base, SessionLocal, engine
+from .database import Base, SessionLocal, active_db_mode, engine
 from .routes import admin, analytics, auth, uploads
 from .seed import ensure_seed_data
 
@@ -44,7 +44,12 @@ app.include_router(admin.router, prefix=API_PREFIX)
 
 @app.get("/api/v1/health")
 def health():
-    return {"status": "ok", "service": "sippat-734-backend", "env": settings.APP_ENV}
+    return {
+        "status": "ok",
+        "service": "sippat-734-backend",
+        "env": settings.APP_ENV,
+        "database": active_db_mode,
+    }
 
 
 _static_root = settings.static_dir_path
