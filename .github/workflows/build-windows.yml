@@ -1,0 +1,74 @@
+name: Build Windows Installer (Tauri + Sidecar)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install backend dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pyinstaller
+
+      - name: Build static frontend and FastAPI sidecar executable
+        shell: pwsh
+        run: ./backend/build-sidecar.ps1
+
+      - name: Verify sidecar binary exists
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/binaries/sippat734-server-x86_64-pc-windows-msvc.exe"
+          if (-not (Test-Path $exe)) { throw "Missing sidecar binary: $exe" }
+          Get-Item $exe | Select-Object Name, Length
+
+      - name: Build Tauri v2 Windows installer (.exe / .msi)
+        shell: pwsh
+        run: |
+          .\frontend\node_modules\.bin\tauri.cmd build --target x86_64-pc-windows-msvc
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIPPAT-734-Windows-Installer
+          if-no-files-found: error
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi

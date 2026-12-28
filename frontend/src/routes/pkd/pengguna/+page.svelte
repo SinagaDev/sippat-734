@@ -1,0 +1,603 @@
+<script lang="ts">
+	import { appService } from '$lib/api/store.svelte';
+	import { formatDateTimeID, formatInt } from '$lib/format';
+	import type { Section, SectionType, UserAccount, UserRole } from '$lib/types';
+
+	let activeTab = $state<'users' | 'sections'>('users');
+	let infoMsg = $state('');
+	let errMsg = $state('');
+
+	// User modal state
+	let showUserModal = $state(false);
+	let editingUserId = $state<number | undefined>(undefined);
+	let uUsername = $state('');
+	let uFullName = $state('');
+	let uNip = $state('');
+	let uRole = $state<UserRole>('PENGAWASAN');
+	let uSectionId = $state<number | null>(2);
+	let uPassword = $state('');
+	let uActive = $state(true);
+
+	// Password modal state
+	let passwordTarget = $state<UserAccount | null>(null);
+	let pwNew = $state('');
+	let pwConfirm = $state('');
+	let pwErr = $state('');
+
+	// Delete modal state
+	let deleteTarget = $state<UserAccount | null>(null);
+	let deleteErr = $state('');
+	let deleteBusy = $state(false);
+
+	// Section modal state
+	let showSecModal = $state(false);
+	let editingSecId = $state<number | undefined>(undefined);
+	let sCode = $state('');
+	let sName = $state('');
+	let sType = $state<SectionType>('PENGAWASAN');
+	let sActive = $state(true);
+
+	function openNewUser() {
+		errMsg = '';
+		editingUserId = undefined;
+		uUsername = '';
+		uFullName = '';
+		uNip = '';
+		uRole = 'PENGAWASAN';
+		uSectionId = 2;
+		uPassword = '';
+		uActive = true;
+		showUserModal = true;
+	}
+
+	function openEditUser(u: UserAccount) {
+		errMsg = '';
+		editingUserId = u.id;
+		uUsername = u.username;
+		uFullName = u.full_name;
+		uNip = u.nip ?? '';
+		uRole = u.role;
+		uSectionId = u.section_id;
+		uPassword = '';
+		uActive = u.is_active;
+		showUserModal = true;
+	}
+
+	async function submitUser(e: SubmitEvent) {
+		e.preventDefault();
+		errMsg = '';
+		if (uPassword.trim() && uPassword.trim().length < 6) {
+			errMsg = 'Kata sandi minimal 6 karakter.';
+			return;
+		}
+		try {
+			await appService.saveUser({
+				id: editingUserId,
+				username: uUsername,
+				full_name: uFullName,
+				nip: uNip,
+				role: uRole,
+				section_id: uSectionId,
+				password: uPassword,
+				is_active: uActive
+			});
+			infoMsg = editingUserId
+				? `Akun & role pegawai "${uUsername}" berhasil diperbarui.`
+				: `Akun pegawai "${uUsername}" berhasil ditambahkan.`;
+			showUserModal = false;
+		} catch (err) {
+			errMsg = err instanceof Error ? err.message : 'Gagal menyimpan akun pegawai.';
+		}
+	}
+
+	function openPasswordModal(u: UserAccount) {
+		pwTargetReset();
+		passwordTarget = u;
+	}
+
+	function pwTargetReset() {
+		pwNew = '';
+		pwConfirm = '';
+		pwErr = '';
+	}
+
+	async function submitPasswordReset(e: SubmitEvent) {
+		e.preventDefault();
+		if (!passwordTarget) return;
+		pwErr = '';
+		if (pwNew.trim().length < 6) {
+			pwErr = 'Kata sandi baru minimal 6 karakter.';
+			return;
+		}
+		if (pwNew !== pwConfirm) {
+			pwErr = 'Konfirmasi kata sandi tidak sama.';
+			return;
+		}
+		try {
+			await appService.saveUser({
+				id: passwordTarget.id,
+				username: passwordTarget.username,
+				full_name: passwordTarget.full_name,
+				nip: passwordTarget.nip ?? '',
+				role: passwordTarget.role,
+				section_id: passwordTarget.section_id,
+				password: pwNew.trim(),
+				is_active: passwordTarget.is_active
+			});
+			infoMsg = `Kata sandi akun "${passwordTarget.username}" berhasil diubah.`;
+			passwordTarget = null;
+		} catch (err) {
+			pwErr = err instanceof Error ? err.message : 'Gagal mengubah kata sandi.';
+		}
+	}
+
+	function openDeleteModal(u: UserAccount) {
+		deleteErr = '';
+		deleteTarget = u;
+	}
+
+	async function confirmDeleteUser() {
+		if (!deleteTarget) return;
+		deleteErr = '';
+		deleteBusy = true;
+		try {
+			const uname = deleteTarget.username;
+			await appService.deleteUser(deleteTarget.id);
+			infoMsg = `Akun pegawai "${uname}" berhasil dihapus permanen.`;
+			deleteTarget = null;
+		} catch (err) {
+			deleteErr = err instanceof Error ? err.message : 'Gagal menghapus akun pegawai.';
+		} finally {
+			deleteBusy = false;
+		}
+	}
+
+	async function deactivateInsteadOfDelete() {
+		if (!deleteTarget) return;
+		deleteErr = '';
+		deleteBusy = true;
+		try {
+			const target = deleteTarget;
+			await appService.saveUser({
+				id: target.id,
+				username: target.username,
+				full_name: target.full_name,
+				nip: target.nip ?? '',
+				role: target.role,
+				section_id: target.section_id,
+				is_active: false
+			});
+			infoMsg = `Akun pegawai "${target.username}" berhasil dinonaktifkan (riwayat audit tetap terjaga).`;
+			deleteTarget = null;
+		} catch (err) {
+			deleteErr = err instanceof Error ? err.message : 'Gagal menonaktifkan akun pegawai.';
+		} finally {
+			deleteBusy = false;
+		}
+	}
+
+	function openNewSection() {
+		errMsg = '';
+		editingSecId = undefined;
+		sCode = '';
+		sName = '';
+		sType = 'PENGAWASAN';
+		sActive = true;
+		showSecModal = true;
+	}
+
+	function openEditSection(sec: Section) {
+		errMsg = '';
+		editingSecId = sec.id;
+		sCode = sec.code;
+		sName = sec.name;
+		sType = sec.section_type;
+		sActive = sec.is_active;
+		showSecModal = true;
+	}
+
+	function countPpatForSection(sectionId: number): number {
+		return appService.db.ppats.filter((p) => p.assigned_section_id === sectionId).length;
+	}
+
+	function countUserForSection(sectionId: number): number {
+		return appService.db.users.filter((u) => u.section_id === sectionId).length;
+	}
+
+	async function submitSection(e: SubmitEvent) {
+		e.preventDefault();
+		errMsg = '';
+		try {
+			await appService.saveSection({
+				id: editingSecId,
+				code: sCode,
+				name: sName,
+				section_type: sType,
+				is_active: sActive
+			});
+			infoMsg = `Data seksi "${sName}" berhasil disimpan.`;
+			showSecModal = false;
+		} catch (err) {
+			errMsg = err instanceof Error ? err.message : 'Gagal menyimpan seksi.';
+		}
+	}
+</script>
+
+<svelte:head>
+	<title>Seksi & Akun Pegawai — SIPPAT 734</title>
+</svelte:head>
+
+<div class="title-row">
+	<div>
+		<h1>Seksi dan akun pegawai</h1>
+		<p class="title-sub">Atur hak akses dan penempatan pegawai di KPP Pratama Batulicin.</p>
+	</div>
+	<div class="title-actions">
+		{#if activeTab === 'users'}
+			<button type="button" class="btn btn-primary" onclick={openNewUser}>Tambah akun pegawai</button>
+		{:else}
+			<button type="button" class="btn btn-primary" onclick={openNewSection}>Tambah seksi baru</button>
+		{/if}
+	</div>
+</div>
+
+{#if infoMsg}
+	<div
+		role="status"
+		style="padding: 10px 14px; border-radius: var(--radius-card); background: var(--pill-positive-bg); color: var(--pill-positive-ink); margin-bottom: var(--gap); font-size: 13px;"
+	>
+		{infoMsg}
+	</div>
+{/if}
+
+<div class="underline-tabs" role="tablist">
+	<button
+		type="button"
+		role="tab"
+		class="underline-tab"
+		aria-selected={activeTab === 'users'}
+		onclick={() => (activeTab = 'users')}
+	>
+		Akun pegawai ({appService.db.users.length})
+	</button>
+	<button
+		type="button"
+		role="tab"
+		class="underline-tab"
+		aria-selected={activeTab === 'sections'}
+		onclick={() => (activeTab = 'sections')}
+	>
+		Daftar seksi kantor ({appService.db.sections.length})
+	</button>
+</div>
+
+{#if activeTab === 'users'}
+	<section class="panel">
+		<div class="table-wrap">
+			<table class="data-table">
+				<thead>
+					<tr>
+						<th>Username</th>
+						<th>Nama Lengkap & NIP</th>
+						<th>Peran RBAC</th>
+						<th>Seksi Penempatan</th>
+						<th>Login Terakhir</th>
+						<th>Status</th>
+						<th style="text-align: right;">Tindakan</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each appService.db.users as u (u.id)}
+						<tr>
+							<td class="mono-id" style="font-weight: 500;">{u.username}</td>
+							<td>
+								<span style="font-weight: 500;">{u.full_name}</span>
+								<span class="cell-sub mono-id">NIP {u.nip ?? '—'}</span>
+							</td>
+							<td>
+								<span class="pill">{u.role}</span>
+							</td>
+							<td>{u.section_name ?? '—'}</td>
+							<td class="num">{formatDateTimeID(u.last_login_at)}</td>
+							<td>
+								{#if u.is_active}
+									<span class="pill pos">Aktif</span>
+								{:else}
+									<span class="pill">Nonaktif</span>
+								{/if}
+							</td>
+							<td style="text-align: right; white-space: nowrap;">
+								<button
+									type="button"
+									class="btn-link"
+									style="margin-right: 12px;"
+									onclick={() => openEditUser(u)}
+								>
+									Atur role
+								</button>
+								<button
+									type="button"
+									class="btn-link"
+									style="margin-right: 12px;"
+									onclick={() => openPasswordModal(u)}
+								>
+									Ubah sandi
+								</button>
+								{#if u.id !== appService.currentUser?.id}
+									<button
+										type="button"
+										class="btn-link"
+										style="color: var(--negative);"
+										onclick={() => openDeleteModal(u)}
+									>
+										Hapus
+									</button>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{:else}
+	<section class="panel">
+		<div class="table-wrap">
+			<table class="data-table">
+				<thead>
+					<tr>
+						<th>Kode Seksi</th>
+						<th>Nama Seksi</th>
+						<th>Kategori</th>
+						<th class="num-col">PPAT Naungan</th>
+						<th class="num-col">Akun Pegawai</th>
+						<th>Status</th>
+						<th style="text-align: right;">Tindakan</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each appService.db.sections as sec (sec.id)}
+						<tr>
+							<td class="mono-id" style="font-weight: 500;">{sec.code}</td>
+							<td style="font-weight: 500;">{sec.name}</td>
+							<td>{sec.section_type}</td>
+							<td class="num-col">{sec.section_type === 'PENGAWASAN' ? formatInt(countPpatForSection(sec.id)) : '—'}</td>
+							<td class="num-col">{formatInt(countUserForSection(sec.id))}</td>
+							<td>
+								{#if sec.is_active}
+									<span class="pill pos">Aktif</span>
+								{:else}
+									<span class="pill">Nonaktif</span>
+								{/if}
+							</td>
+							<td style="text-align: right;">
+								<button type="button" class="btn-link" onclick={() => openEditSection(sec)}>
+									Ubah
+								</button>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{/if}
+
+{#if showUserModal}
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => {
+			if (e.target === e.currentTarget) showUserModal = false;
+		}}
+	>
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Form akun pegawai">
+			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">
+				{editingUserId ? `Atur Role & Data Pegawai (${uUsername})` : 'Tambah Akun Pegawai Baru'}
+			</h2>
+
+			{#if errMsg}
+				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
+					{errMsg}
+				</div>
+			{/if}
+
+			<form onsubmit={submitUser} style="display: grid; gap: 14px;">
+				{#if !editingUserId}
+					<div class="form-field">
+						<label for="u-uname">Username login</label>
+						<input id="u-uname" class="form-input mono-id" type="text" required bind:value={uUsername} />
+					</div>
+				{/if}
+				<div class="form-field">
+					<label for="u-name">Nama lengkap pegawai</label>
+					<input id="u-name" class="form-input" type="text" required bind:value={uFullName} />
+				</div>
+				<div class="form-field">
+					<label for="u-nip">NIP (18 digit, opsional)</label>
+					<input id="u-nip" class="form-input mono-id" type="text" bind:value={uNip} />
+				</div>
+				<div class="form-field">
+					<label for="u-role">Peran aplikasi (RBAC)</label>
+					<select id="u-role" class="form-input" bind:value={uRole}>
+						<option value="PELAYANAN">PELAYANAN (Unggah dan pemetaan Excel)</option>
+						<option value="PENGAWASAN">PENGAWASAN (Dashboard & Ekspor Naungan)</option>
+						<option value="PKD">PKD (Administrator, arsip dan data PPAT)</option>
+					</select>
+				</div>
+				<div class="form-field">
+					<label for="u-sec">Seksi penempatan</label>
+					<select
+						id="u-sec"
+						class="form-input"
+						value={uSectionId ?? ''}
+						onchange={(e) => {
+							const v = (e.currentTarget as HTMLSelectElement).value;
+							uSectionId = v === '' ? null : Number(v);
+						}}
+					>
+						<option value="">— Pilih seksi —</option>
+						{#each appService.db.sections as sec (sec.id)}
+							<option value={sec.id}>{sec.name} ({sec.section_type})</option>
+						{/each}
+					</select>
+				</div>
+				<div class="form-field">
+					<label for="u-pass">
+						{editingUserId ? 'Kata sandi baru (kosongkan bila tidak diganti)' : 'Kata sandi awal (min. 6 karakter)'}
+					</label>
+					<input id="u-pass" class="form-input" type="password" bind:value={uPassword} />
+				</div>
+				<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
+					<input type="checkbox" bind:checked={uActive} />
+					<span>Akun aktif diizinkan masuk</span>
+				</label>
+
+				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+					<button type="button" class="btn" onclick={() => (showUserModal = false)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan akun</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
+
+{#if passwordTarget}
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => {
+			if (e.target === e.currentTarget) passwordTarget = null;
+		}}
+	>
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Ubah kata sandi pegawai">
+			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 4px;">
+				Ubah Kata Sandi Pegawai
+			</h2>
+			<p style="font-size: 13px; color: var(--muted); margin-bottom: 16px;">
+				Akun <span class="mono-id" style="font-weight: 500;">{passwordTarget.username}</span> ({passwordTarget.full_name})
+			</p>
+
+			{#if pwErr}
+				<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
+					{pwErr}
+				</div>
+			{/if}
+
+			<form onsubmit={submitPasswordReset} style="display: grid; gap: 14px;">
+				<div class="form-field">
+					<label for="pw-new">Kata sandi baru (min. 6 karakter)</label>
+					<input id="pw-new" class="form-input" type="password" required minlength="6" bind:value={pwNew} />
+				</div>
+				<div class="form-field">
+					<label for="pw-confirm">Ulangi kata sandi baru</label>
+					<input id="pw-confirm" class="form-input" type="password" required minlength="6" bind:value={pwConfirm} />
+				</div>
+				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+					<button type="button" class="btn" onclick={() => (passwordTarget = null)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan kata sandi baru</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
+
+{#if deleteTarget}
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => {
+			if (e.target === e.currentTarget && !deleteBusy) deleteTarget = null;
+		}}
+	>
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Konfirmasi hapus akun pegawai">
+			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 8px;">
+				Hapus akun "{deleteTarget.username}"?
+			</h2>
+			<p style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
+				Pegawai: <strong>{deleteTarget.full_name}</strong> ({deleteTarget.role}). Akun yang belum memiliki riwayat unggahan/audit akan dihapus permanen.
+			</p>
+
+			{#if deleteErr}
+				<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-warning-bg); color: var(--pill-warning-ink); border: 1px solid #f5d487; font-size: 13px; margin-bottom: 14px;">
+					{deleteErr}
+				</div>
+			{/if}
+
+			<div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+				<button type="button" class="btn" disabled={deleteBusy} onclick={() => (deleteTarget = null)}>
+					Batal
+				</button>
+				{#if deleteErr}
+					<button
+						type="button"
+						class="btn btn-primary"
+						disabled={deleteBusy || !deleteTarget.is_active}
+						onclick={deactivateInsteadOfDelete}
+					>
+						Nonaktifkan akun saja
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="btn btn-danger"
+						disabled={deleteBusy}
+						onclick={confirmDeleteUser}
+					>
+						{deleteBusy ? 'Menghapus...' : 'Ya, hapus permanen'}
+					</button>
+				{/if}
+			</div>
+		</div>
+	</div>
+{/if}
+
+{#if showSecModal}
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => {
+			if (e.target === e.currentTarget) showSecModal = false;
+		}}
+	>
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Form seksi kantor">
+			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">
+				{editingSecId ? 'Ubah Data Seksi' : 'Tambah Seksi Kantor Baru'}
+			</h2>
+
+			{#if errMsg}
+				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
+					{errMsg}
+				</div>
+			{/if}
+
+			<form onsubmit={submitSection} style="display: grid; gap: 14px;">
+				<div class="form-field">
+					<label for="s-code">Kode seksi</label>
+					<input id="s-code" class="form-input mono-id" type="text" required placeholder="PENGAWASAN_5" bind:value={sCode} />
+				</div>
+				<div class="form-field">
+					<label for="s-name">Nama resmi seksi</label>
+					<input id="s-name" class="form-input" type="text" required placeholder="Seksi Pengawasan V" bind:value={sName} />
+				</div>
+				<div class="form-field">
+					<label for="s-type">Kategori fungsi</label>
+					<select id="s-type" class="form-input" bind:value={sType}>
+						<option value="PENGAWASAN">PENGAWASAN</option>
+						<option value="PELAYANAN">PELAYANAN</option>
+						<option value="PKD">PKD</option>
+					</select>
+				</div>
+				<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
+					<input type="checkbox" bind:checked={sActive} />
+					<span>Seksi aktif beroperasi</span>
+				</label>
+
+				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+					<button type="button" class="btn" onclick={() => (showSecModal = false)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan seksi</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}

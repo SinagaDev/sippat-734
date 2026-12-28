@@ -1,0 +1,661 @@
+<script lang="ts">
+	import { appService } from '$lib/api/store.svelte';
+	import {
+		formatBytes,
+		formatDateTimeID,
+		formatIDR,
+		formatInt,
+		MONTH_NAMES_ID,
+		monthLabel
+	} from '$lib/format';
+	import type { CanonicalFieldKey, PPATTransaction, ReportBatch } from '$lib/types';
+
+	let fileInput = $state<HTMLInputElement | null>(null);
+	let dragOver = $state(false);
+	let processing = $state(false);
+	let feedbackError = $state('');
+	let commitSuccessMsg = $state('');
+
+	let stagingBatch = $state<ReportBatch | null>(null);
+	let previewRows = $state<
+		Omit<
+			PPATTransaction,
+			'id' | 'batch_id' | 'ppat_id' | 'section_id' | 'section_name' | 'version_no' | 'is_active_version'
+		>[]
+	>([]);
+	let activeStagingTab = $state<'mapping' | 'rows' | 'issues'>('mapping');
+
+	// Editable metadata fields in staging
+	let editNik = $state('');
+	let editNama = $state('');
+	let editMonth = $state(11);
+	let editYear = $state(2026);
+
+	const myUploads = $derived(appService.currentUser ? appService.listUploads() : []);
+	const metadataDirty = $derived(
+		Boolean(
+			stagingBatch &&
+				(editNik.trim() !== stagingBatch.nik_notaris ||
+					editNama.trim() !== stagingBatch.nama_notaris ||
+					Number(editMonth) !== stagingBatch.period_month ||
+					Number(editYear) !== stagingBatch.period_year)
+		)
+	);
+
+	function syncEditFields(b: ReportBatch) {
+		editNik = b.nik_notaris;
+		editNama = b.nama_notaris;
+		editMonth = b.period_month;
+		editYear = b.period_year;
+	}
+
+	async function processSelectedFile(file: File) {
+		feedbackError = '';
+		commitSuccessMsg = '';
+		processing = true;
+		try {
+			const res = await appService.previewExcelUpload(file);
+			stagingBatch = res.batch;
+			previewRows = res.previewRows;
+			syncEditFields(res.batch);
+			activeStagingTab = res.batch.error_count > 0 ? 'issues' : 'mapping';
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Gagal membaca berkas Excel.';
+		} finally {
+			processing = false;
+		}
+	}
+
+	async function handleLoadBundledSample() {
+		feedbackError = '';
+		commitSuccessMsg = '';
+		processing = true;
+		try {
+			const resp = await fetch('/samples/Laporan_PPAT_200_Contoh.xlsx');
+			if (!resp.ok) throw new Error('Berkas contoh tidak ditemukan di server statis.');
+			const blob = await resp.blob();
+			const file = new File([blob], 'Laporan_PPAT_200_Contoh.xlsx', {
+				type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+			});
+			await processSelectedFile(file);
+		} catch (err) {
+			processing = false;
+			feedbackError = err instanceof Error ? err.message : 'Gagal memuat sampel Excel.';
+		}
+	}
+
+	function handleFileChange(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (file) {
+			processSelectedFile(file);
+		}
+		input.value = '';
+	}
+
+	function handleDrop(e: DragEvent) {
+		e.preventDefault();
+		dragOver = false;
+		const file = e.dataTransfer?.files?.[0];
+		if (file) {
+			processSelectedFile(file);
+		}
+	}
+
+	async function handleRemapColumn(key: CanonicalFieldKey, rawVal: string) {
+		if (!stagingBatch) return;
+		const colIdx = rawVal === '' ? null : Number(rawVal);
+		try {
+			const res = await appService.remapStagingBatch(stagingBatch.id, {
+				column_overrides: { [key]: colIdx }
+			});
+			stagingBatch = { ...res.batch };
+			previewRows = res.previewRows;
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Gagal memetakan ulang kolom.';
+		}
+	}
+
+	async function handleCommit() {
+		if (!stagingBatch || processing) return;
+		feedbackError = '';
+		processing = true;
+		try {
+			if (metadataDirty) {
+				const res = await appService.remapStagingBatch(stagingBatch.id, {
+					nik_notaris: editNik,
+					nama_notaris: editNama,
+					period_month: Number(editMonth),
+					period_year: Number(editYear)
+				});
+				stagingBatch = { ...res.batch };
+				previewRows = res.previewRows;
+				syncEditFields(res.batch);
+				if (res.batch.error_count > 0) {
+					activeStagingTab = 'issues';
+					feedbackError = `Metadata diperbarui, namun masih ada ${res.batch.error_count} error penghalang sebelum laporan dapat disimpan.`;
+					return;
+				}
+			}
+			const committed = await appService.commitStagingBatch(stagingBatch.id);
+			commitSuccessMsg = `Laporan ${committed.nama_notaris} periode ${monthLabel(committed.period_month)} ${committed.period_year} (${formatInt(committed.total_rows)} akta) berhasil disimpan ke basis data.`;
+			stagingBatch = null;
+			previewRows = [];
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Gagal mempublikasikan laporan.';
+		} finally {
+			processing = false;
+		}
+	}
+
+	async function handleCancelStaging() {
+		if (!stagingBatch) return;
+		await appService.cancelStagingBatch(stagingBatch.id);
+		stagingBatch = null;
+		previewRows = [];
+	}
+
+	function sampleForMapping(batch: ReportBatch, colIndex: number | null): string {
+		if (colIndex === null) return '—';
+		return batch.available_columns.find((a) => a.col_index === colIndex)?.sample_value || '—';
+	}
+
+	function primaryRowFlag(
+		r: Omit<
+			PPATTransaction,
+			'id' | 'batch_id' | 'ppat_id' | 'section_id' | 'section_name' | 'version_no' | 'is_active_version'
+		>
+	): { label: string; cls: string } {
+		if (r.flag_below_njop) return { label: 'Di bawah NJOP', cls: 'pill neg' };
+		if (r.flag_missing_ntpn) return { label: 'Tanpa NTPN', cls: 'pill neg' };
+		if (r.flag_tax_rate_mismatch) return { label: 'Tarif ≠ 2,5%', cls: 'pill warn' };
+		if (r.flag_out_of_period) return { label: 'Luar periode', cls: 'pill warn' };
+		return { label: 'Sesuai', cls: 'pill pos' };
+	}
+</script>
+
+<svelte:head>
+	<title>Unggah Laporan Excel — SIPPAT 734</title>
+</svelte:head>
+
+<div class="title-row">
+	<div>
+		<h1>Unggah laporan bulanan PPAT</h1>
+		<p class="title-sub">Periksa struktur dan pemetaan kolom sesuai PMK 261/PMK.03/2016 sebelum menyimpan laporan.</p>
+	</div>
+	<div class="title-actions">
+		{#if stagingBatch}
+			<button type="button" class="btn" onclick={handleLoadBundledSample} disabled={processing}>
+				Muat contoh 200 akta
+			</button>
+			<button
+				type="button"
+				class="btn btn-primary"
+				onclick={() => fileInput?.click()}
+				disabled={processing}
+			>
+				Pilih berkas Excel
+			</button>
+		{/if}
+		<input
+			bind:this={fileInput}
+			type="file"
+			accept=".xlsx,.xlsm"
+			style="display: none;"
+			onchange={handleFileChange}
+			aria-describedby="upload-file-limits"
+		/>
+	</div>
+</div>
+
+{#if feedbackError}
+	<div
+		role="alert"
+		style="padding: 12px 14px; border-radius: var(--radius-card); background: var(--pill-negative-bg); color: var(--pill-negative-ink); margin-bottom: var(--gap); font-size: 13px;"
+	>
+		{feedbackError}
+	</div>
+{/if}
+
+{#if commitSuccessMsg}
+	<div
+		role="status"
+		style="padding: 12px 14px; border-radius: var(--radius-card); background: var(--pill-positive-bg); color: var(--pill-positive-ink); margin-bottom: var(--gap); font-size: 13px;"
+	>
+		{commitSuccessMsg}
+	</div>
+{/if}
+
+{#if !stagingBatch}
+	<div class="app-grid" style="margin-bottom: var(--gap);">
+		<section
+			class="panel"
+			style="grid-column: span 7; border-style: dashed; border-color: {dragOver ? 'var(--accent)' : 'var(--control)'}; background: {dragOver ? 'var(--raised)' : 'var(--surface)'}; min-height: 280px; justify-content: center; align-items: center; text-align: center; gap: 10px;"
+			aria-label="Area unggah berkas Excel"
+			ondragover={(e) => {
+				e.preventDefault();
+				dragOver = true;
+			}}
+			ondragleave={() => (dragOver = false)}
+			ondrop={handleDrop}
+		>
+			<svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+				<path fill="var(--gold)" d="M5 11h17l6 6h23v29H5z" />
+				<rect x="12" y="7" width="32" height="36" rx="3" stroke="var(--accent)" stroke-width="2" fill="white" />
+				<path d="M20 14h16m-16 5h12" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
+				<path fill="var(--primary)" d="M2 24h52l-4 25H6z" />
+				<path d="M28 43V30m-6 6 6-6 6 6" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" />
+			</svg>
+			<div aria-live="polite" style="font-size: 16px; font-weight: 600;">
+				{processing ? 'Memindai lembar kerja & menghitung SHA-256...' : 'Letakkan laporan Excel di sini'}
+			</div>
+			<p id="upload-file-limits" style="font-size: 13px; color: var(--muted); max-width: 48ch;">
+				Berkas <code class="mono-id">.xlsx</code> atau <code class="mono-id">.xlsm</code> hingga 25 MB. Makro tidak dijalankan.
+			</p>
+			<div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px;">
+				<button type="button" class="btn btn-primary" onclick={() => fileInput?.click()} disabled={processing}>
+					Pilih berkas Excel
+				</button>
+				<button type="button" class="btn" onclick={handleLoadBundledSample} disabled={processing}>
+					Muat contoh 200 akta
+				</button>
+			</div>
+		</section>
+
+		<section class="panel" style="grid-column: span 5;">
+			<div class="panel-header">
+				<h2>Pemeriksaan laporan</h2>
+				<span class="panel-meta">Otomatis saat unggah</span>
+			</div>
+			<div style="display: grid; gap: 10px; font-size: 13px; color: var(--muted);">
+				<div style="display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);">
+					<span style="color: var(--text); font-weight: 500;">1. Arsip berkas asli</span>
+					<span>SHA-256 tersimpan untuk PKD</span>
+				</div>
+				<div style="display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);">
+					<span style="color: var(--text); font-weight: 500;">2. NIK notaris baru</span>
+					<span>Menunggu penugasan</span>
+				</div>
+				<div style="display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);">
+					<span style="color: var(--text); font-weight: 500;">3. Duplikat notaris & periode</span>
+					<span>Mengganti data lama</span>
+				</div>
+				<div style="display: flex; justify-content: space-between; gap: 12px;">
+					<span style="color: var(--text); font-weight: 500;">4. Pengecualian NTPN</span>
+					<span>{appService.template.ntpn_exempt_codes.join(', ')}</span>
+				</div>
+			</div>
+		</section>
+	</div>
+{:else}
+	<!-- STAGING PREVIEW & MAPPING WORKBENCH -->
+	{#if stagingBatch.replaces_batch_id}
+		<div class="notice-bar">
+			<span>
+				Laporan untuk {stagingBatch.nama_notaris} periode {monthLabel(stagingBatch.period_month)} {stagingBatch.period_year} sudah ada di basis data. Menyimpan berkas ini akan <strong>mengganti seluruh data lama</strong> pada periode tersebut.
+			</span>
+		</div>
+	{:else if stagingBatch.duplicate_sha256_batch_id}
+		<div class="notice-bar">
+			<span>
+				Checksum SHA-256 berkas ini identik dengan Batch #{stagingBatch.duplicate_sha256_batch_id} yang sudah tersimpan sebelumnya.
+			</span>
+		</div>
+	{/if}
+
+	<div class="kpi-strip upload-summary">
+		<div class="kpi-cell">
+			<div class="kpi-label">Baris akta terdeteksi</div>
+			<div class="kpi-value lead num">{formatInt(stagingBatch.total_rows)}</div>
+			<div class="kpi-sub">Sheet "{stagingBatch.sheet_name}" mulai baris {stagingBatch.data_start_row}</div>
+		</div>
+		<div class="kpi-cell">
+			<div class="kpi-label">Total nilai pengalihan</div>
+			<div class="kpi-value num">{formatIDR(stagingBatch.total_nilai_pengalihan)}</div>
+			<div class="kpi-sub">Total NJOP {formatIDR(stagingBatch.total_njop)}</div>
+		</div>
+		<div class="kpi-cell">
+			<div class="kpi-label">Total bukti setoran NTPN</div>
+			<div class="kpi-value num">{formatIDR(stagingBatch.total_setoran)}</div>
+			<div class="kpi-sub">Referensi PPh {appService.template.pph_rate_pct}%</div>
+		</div>
+		<div class="kpi-cell">
+			<div class="kpi-label">Status validasi</div>
+			<div class="kpi-value num">
+				{#if stagingBatch.error_count > 0}
+					<span style="color: var(--negative);">{stagingBatch.error_count} error</span>
+				{:else}
+					<span style="color: var(--positive);">Siap simpan</span>
+				{/if}
+			</div>
+			<div class="kpi-sub">{formatInt(stagingBatch.warning_count)} catatan anomali pajak</div>
+		</div>
+	</div>
+
+	<section class="panel" style="margin-bottom: var(--gap);">
+		<div class="panel-header">
+			<div>
+				<h2>Metadata laporan & status registrasi PPAT</h2>
+				<div class="panel-meta">
+					Berkas: <strong>{stagingBatch.original_filename}</strong> ({formatBytes(stagingBatch.file_size_bytes)}) · SHA-256 <span class="mono-id">{stagingBatch.file_sha256.slice(0, 16)}…</span>
+				</div>
+			</div>
+			<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+				{#if stagingBatch.is_new_ppat}
+					<span class="pill warn">PPAT baru · Menunggu penugasan</span>
+				{:else}
+					<span class="pill pos">Terdaftar · {stagingBatch.assigned_section_name ?? 'Belum ditugaskan'}</span>
+				{/if}
+				{#if stagingBatch.replaces_batch_id}
+					<span class="pill warn">Menggantikan data periode ini</span>
+				{:else}
+					<span class="pill">Laporan final</span>
+				{/if}
+				<span class="pill">
+					{stagingBatch.mapping_mode === 'EXACT_TEMPLATE'
+						? 'Template baku 100%'
+						: stagingBatch.mapping_mode === 'FUZZY_AUTO'
+							? 'Deteksi fuzzy otomatis'
+							: 'Pemetaan manual'}
+				</span>
+			</div>
+		</div>
+
+		<div
+			style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; align-items: end;"
+		>
+			<div class="form-field">
+				<label for="meta-nik">NIK Notaris (16 digit)</label>
+				<input id="meta-nik" class="control-input mono-id" type="text" bind:value={editNik} />
+			</div>
+			<div class="form-field">
+				<label for="meta-nama">Nama Notaris / PPAT</label>
+				<input id="meta-nama" class="control-input" type="text" bind:value={editNama} />
+			</div>
+			<div class="form-field">
+				<label for="meta-bulan">Bulan laporan</label>
+				<select id="meta-bulan" class="control-select" bind:value={editMonth}>
+					{#each MONTH_NAMES_ID as mName, idx (mName)}
+						<option value={idx + 1}>{mName}</option>
+					{/each}
+				</select>
+			</div>
+			<div class="form-field">
+				<label for="meta-tahun">Tahun laporan</label>
+				<input id="meta-tahun" class="control-input num" type="number" min="2020" max="2035" bind:value={editYear} />
+			</div>
+			<div>
+				<button
+					type="button"
+					class="btn btn-primary"
+					style="width: 100%;"
+					disabled={processing || (stagingBatch.error_count > 0 && !metadataDirty)}
+					onclick={handleCommit}
+				>
+					{processing ? 'Menyimpan...' : 'Submit'}
+				</button>
+			</div>
+		</div>
+	</section>
+
+	<section class="panel" style="margin-bottom: var(--gap);">
+		<div class="underline-tabs" role="tablist" aria-label="Detail peninjauan berkas">
+			<button
+				type="button"
+				role="tab"
+				class="underline-tab"
+				aria-selected={activeStagingTab === 'mapping'}
+				onclick={() => (activeStagingTab = 'mapping')}
+			>
+				Pemetaan kolom ({stagingBatch.column_mappings.filter((c) => c.excel_col_index !== null).length}/27)
+			</button>
+			<button
+				type="button"
+				role="tab"
+				class="underline-tab"
+				aria-selected={activeStagingTab === 'rows'}
+				onclick={() => (activeStagingTab = 'rows')}
+			>
+				Pratinjau transaksi ({formatInt(previewRows.length)})
+			</button>
+			<button
+				type="button"
+				role="tab"
+				class="underline-tab"
+				aria-selected={activeStagingTab === 'issues'}
+				onclick={() => (activeStagingTab = 'issues')}
+			>
+				Catatan validasi ({stagingBatch.error_count} error · {stagingBatch.warning_count} peringatan)
+			</button>
+		</div>
+
+		{#if activeStagingTab === 'mapping'}
+			<div class="table-wrap">
+				<table class="data-table">
+					<thead>
+						<tr>
+							<th>Kode</th>
+							<th>Kolom basis data (PMK 261/2016)</th>
+							<th>Sifat</th>
+							<th>Kolom Excel terpetakan</th>
+							<th>Contoh nilai baris pertama</th>
+							<th>Status pencocokan</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each stagingBatch.column_mappings as col (col.canonical_key)}
+							<tr>
+								<td class="mono-id">{col.petunjuk_no}</td>
+								<td style="font-weight: 500;">{col.label}</td>
+								<td>
+									{#if col.required}
+										<span style="font-weight: 500; color: var(--text);">Wajib</span>
+									{:else}
+										<span style="color: var(--muted);">Opsional</span>
+									{/if}
+								</td>
+								<td>
+									<select
+										class="control-select"
+										style="width: min(320px, 100%);"
+										value={col.excel_col_index ?? ''}
+										onchange={(e) =>
+											handleRemapColumn(col.canonical_key, (e.currentTarget as HTMLSelectElement).value)}
+										aria-label="Pemetaan untuk {col.label}"
+									>
+										<option value="">— Tidak dipetakan —</option>
+										{#each stagingBatch.available_columns as avail (avail.col_index)}
+											<option value={avail.col_index}>
+												[{avail.col_letter}] {avail.header_text}
+											</option>
+										{/each}
+									</select>
+								</td>
+								<td class="mono-id" style="color: var(--muted); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+									{sampleForMapping(stagingBatch, col.excel_col_index)}
+								</td>
+								<td>
+									{#if col.match_mode === 'EXACT'}
+										<span class="pill pos">Cocok 100%</span>
+									{:else if col.match_mode === 'FUZZY'}
+										<span class="pill warn">Fuzzy {col.confidence}%</span>
+									{:else if col.match_mode === 'MANUAL'}
+										<span class="pill">Manual</span>
+									{:else if col.required}
+										<span class="pill neg">Wajib dipetakan</span>
+									{:else}
+										<span class="pill">Kosong</span>
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{:else if activeStagingTab === 'rows'}
+			<div class="table-wrap">
+				<table class="data-table">
+					<thead>
+						<tr>
+							<th class="num-col">No.</th>
+							<th>No. Akta & Tanggal</th>
+							<th>Jenis</th>
+							<th>Penjual → Pembeli</th>
+							<th>Kecamatan Objek</th>
+							<th class="num-col">Total NJOP</th>
+							<th class="num-col">Nilai Pengalihan</th>
+							<th class="num-col">Setoran NTPN</th>
+							<th>Status Audit</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each previewRows.slice(0, 25) as row (row.row_no)}
+							<tr>
+								<td class="num-col">{row.row_no}</td>
+								<td>
+									<span class="mono-id">{row.no_akta}</span>
+									<span class="cell-sub">{row.tgl_akta}</span>
+								</td>
+								<td>{row.jenis_transaksi}</td>
+								<td>
+									<span>{row.penjual_nama}</span>
+									<span class="cell-sub">ke {row.pembeli_nama}</span>
+								</td>
+								<td>{row.objek_kec ?? '—'}</td>
+								<td class="num-col">{formatIDR(row.total_njop)}</td>
+								<td class="num-col" style="font-weight: 500;">{formatIDR(row.nilai_pengalihan)}</td>
+								<td class="num-col">
+									{row.jumlah_setoran > 0 ? formatIDR(row.jumlah_setoran) : '—'}
+									{#if row.ntpn}
+										<span class="cell-sub mono-id">{row.ntpn}</span>
+									{/if}
+								</td>
+								<td><span class={primaryRowFlag(row).cls}>{primaryRowFlag(row).label}</span></td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+			{#if previewRows.length > 25}
+				<div style="margin-top: 12px; font-size: 12px; color: var(--muted);">
+					Menampilkan 25 dari {formatInt(previewRows.length)} baris akta yang siap disimpan.
+				</div>
+			{/if}
+		{:else}
+			{#if stagingBatch.issues.length === 0}
+				<div class="empty-box">
+					Tidak ditemukan error struktur maupun peringatan anomali pajak pada seluruh {formatInt(stagingBatch.total_rows)} baris akta.
+				</div>
+			{:else}
+				<div class="table-wrap">
+					<table class="data-table">
+						<thead>
+							<tr>
+								<th>Tingkat</th>
+								<th class="num-col">Baris Excel</th>
+								<th>Kolom</th>
+								<th>Keterangan validasi</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each stagingBatch.issues.slice(0, 60) as issue, idx (idx)}
+								<tr>
+									<td>
+										{#if issue.severity === 'ERROR'}
+											<span class="pill neg">Penghalang</span>
+										{:else}
+											<span class="pill warn">Catatan pajak</span>
+										{/if}
+									</td>
+									<td class="num-col">{issue.excel_row}</td>
+									<td class="mono-id">{issue.field}</td>
+									<td>{issue.message}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		{/if}
+
+		<div class="panel-foot">
+			<div style="font-size: 13px; color: var(--muted);">
+				{#if stagingBatch.error_count > 0}
+					Tombol simpan dinonaktifkan karena masih ada {stagingBatch.error_count} error wajib diperbaiki.
+				{:else if stagingBatch.replaces_batch_id}
+					Data lama untuk notaris & periode ini akan dihapus dan diganti dengan berkas ini.
+				{:else}
+					Data siap disimpan secara atomik ke basis data KPP Pratama Batulicin.
+				{/if}
+			</div>
+			<div style="display: flex; gap: 8px;">
+				<button type="button" class="btn" onclick={handleCancelStaging}>
+					Batalkan
+				</button>
+				<button
+					type="button"
+					class="btn btn-primary"
+					disabled={processing || (stagingBatch.error_count > 0 && !metadataDirty)}
+					onclick={handleCommit}
+				>
+					{processing ? 'Menyimpan...' : stagingBatch.replaces_batch_id ? 'Ganti laporan periode ini' : 'Simpan & publikasikan laporan'}
+				</button>
+			</div>
+		</div>
+	</section>
+{/if}
+
+<!-- UPLOAD HISTORY -->
+<section class="panel">
+	<div class="panel-header">
+		<h2>Riwayat unggahan laporan</h2>
+		<span class="panel-meta">{formatInt(myUploads.length)} batch tercatat</span>
+	</div>
+
+	{#if myUploads.length === 0}
+		<div class="empty-box">Belum ada berkas laporan PPAT yang diunggah pada akun ini.</div>
+	{:else}
+		<div class="table-wrap">
+			<table class="data-table">
+				<thead>
+					<tr>
+						<th>Waktu unggah</th>
+						<th>PPAT / Notaris</th>
+						<th>Periode</th>
+						<th class="num-col">Jumlah akta</th>
+						<th class="num-col">Nilai pengalihan</th>
+						<th>Berkas & SHA-256</th>
+						<th>Status</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each myUploads.slice(0, 15) as b (b.id)}
+						<tr>
+							<td class="num">{formatDateTimeID(b.uploaded_at)}</td>
+							<td>
+								<span style="font-weight: 500;">{b.nama_notaris}</span>
+								<span class="cell-sub mono-id">NIK {b.nik_notaris}</span>
+							</td>
+							<td>{monthLabel(b.period_month)} {b.period_year}</td>
+							<td class="num-col">{formatInt(b.total_rows)}</td>
+							<td class="num-col">{formatIDR(b.total_nilai_pengalihan)}</td>
+							<td>
+								<span style="display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={b.original_filename}>
+									{b.original_filename}
+								</span>
+								<span class="cell-sub mono-id">{b.file_sha256.slice(0, 12)}…</span>
+							</td>
+							<td>
+								{#if b.status === 'STAGING'}
+									<span class="pill warn">Staging</span>
+								{:else}
+									<span class="pill pos">Tersimpan</span>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>

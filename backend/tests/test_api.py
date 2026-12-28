@@ -1,0 +1,491 @@
+from pathlib import Path
+import hashlib
+import importlib
+import io
+import os
+import sys
+import time
+
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+
+SAMPLE_EXCEL = Path(__file__).resolve().parents[2] / "outputs" / "ppat-200" / "Laporan_PPAT_200_Contoh.xlsx"
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("sippat_test")
+    db_file = tmp / "test.db"
+    raw_dir = tmp / "raw"
+    os.environ["DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
+    os.environ["RAW_UPLOAD_DIR"] = str(raw_dir)
+    os.environ["APP_SECRET_KEY"] = "test-secret-key-for-pytest-sippat-734-batulicin"
+    os.environ["SEED_DEMO_DATA"] = "true"
+    os.environ["SEED_SAMPLE_PASSWORD"] = "batulicin734"
+
+    # Reload modules so env vars take effect cleanly
+    for mod in list(sys.modules.keys()):
+        if mod == "app" or mod.startswith("app."):
+            del sys.modules[mod]
+
+    app_main = importlib.import_module("app.main")
+    with TestClient(app_main.app) as c:
+        yield c
+
+
+def _login(client: TestClient, username: str, password: str = "batulicin734"):
+    r = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_health_and_auth_enforcement(client: TestClient):
+    assert client.get("/api/v1/health").status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/v1/auth/me").status_code == 401
+    assert client.get("/api/v1/dashboard/summary").status_code == 401
+
+
+def test_uat1_upload_sample_excel_and_auto_create_ppat(client: TestClient):
+    _login(client, "pelayanan")
+    data = SAMPLE_EXCEL.read_bytes()
+    r = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("Laporan_PPAT_200_Contoh.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r.status_code == 200, r.text
+    payload = r.json()
+    batch = payload["batch"]
+    assert batch["mapping_mode"] == "EXACT_TEMPLATE"
+    assert batch["nik_notaris"] == "0000000000000000"
+    assert batch["period_month"] == 11
+    assert batch["period_year"] == 2026
+    assert batch["total_rows"] == 200
+    assert batch["error_count"] == 0
+    assert batch["is_new_ppat"] is True
+    assert batch["anomaly_missing_ntpn"] == 0  # 50 APHT exempt
+
+    # Commit final batch
+    c1 = client.post(f"/api/v1/uploads/{batch['id']}/commit")
+    assert c1.status_code == 200, c1.text
+    committed1 = c1.json()
+    assert committed1["version_no"] == 1
+    assert committed1["is_active_version"] is True
+    assert committed1["ppat_id"] is not None
+
+    # Re-upload same NIK + period -> replaces existing report instead of creating v2
+    r2 = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("Laporan_PPAT_200_Contoh_rev2.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r2.status_code == 200
+    b2 = r2.json()["batch"]
+    assert b2["version_no"] == 1
+    assert b2["replaces_batch_id"] == committed1["id"]
+    assert b2["duplicate_sha256_batch_id"] == committed1["id"]
+
+    c2 = client.post(f"/api/v1/uploads/{b2['id']}/commit")
+    assert c2.status_code == 200, c2.text
+    committed2 = c2.json()
+    assert committed2["version_no"] == 1
+    assert committed2["is_active_version"] is True
+    assert committed2["replaces_batch_id"] is None
+
+    # Pelayanan MUST get 403 on raw-download (UAT #5)
+    assert client.get(f"/api/v1/batches/{committed2['id']}/raw-download").status_code == 403
+
+
+def test_uat4_pengawasan_row_level_scoping_and_raw_download_blocked(client: TestClient):
+    _login(client, "pengawasan1")
+    # Allowed: own section
+    ok_res = client.get("/api/v1/dashboard/summary?year=2026&month=11")
+    assert ok_res.status_code == 200
+    assert ok_res.json()["scope_label"] == "Seksi Pengawasan I"
+
+    # Forbidden: requesting another section
+    bad_res = client.get("/api/v1/dashboard/summary?year=2026&month=11&section_id=3")
+    assert bad_res.status_code == 403
+
+    # Forbidden: requesting UNASSIGNED
+    assert client.get("/api/v1/transactions?year=2026&section_id=UNASSIGNED").status_code == 403
+
+    # Bootstrap must only return Pengawasan I PPATs
+    bs = client.get("/api/v1/bootstrap").json()
+    assert bs["users"] == []
+    assert bs["audit_logs"] == []
+    assert all(p["assigned_section_id"] == 2 for p in bs["ppats"])
+
+    # Scoped export allowed
+    exp_csv = client.get("/api/v1/transactions/export?format=csv&year=2026&month=11")
+    assert exp_csv.status_code == 200
+    assert "text/csv" in exp_csv.headers["content-type"]
+
+    # Raw soft copy download forbidden for Pengawasan
+    assert client.get("/api/v1/batches/1/raw-download").status_code == 403
+
+
+def test_pkd_raw_download_versions_and_assign_ppat(client: TestClient):
+    _login(client, "pkd")
+    ppats = client.get("/api/v1/ppat?status=UNASSIGNED").json()
+    auto_ppat = next((p for p in ppats if p["nik_notaris"] == "0000000000000000"), None)
+    assert auto_ppat is not None, "Auto-created PPAT must appear in PKD UNASSIGNED queue"
+
+    # Assign auto-created PPAT to Seksi Pengawasan I (id=2)
+    assign_res = client.post(
+        f"/api/v1/ppat/{auto_ppat['id']}/assign",
+        json={"section_id": 2, "reason": "Penugasan UAT PKD"},
+    )
+    assert assign_res.status_code == 200
+    hist = client.get(f"/api/v1/ppat/{auto_ppat['id']}/history").json()
+    assert len(hist) == 1
+    assert hist[0]["to_section_id"] == 2
+
+    # PKD sees only the replaced final batch (no old version kept)
+    bs = client.get("/api/v1/bootstrap").json()
+    sample_batches = [b for b in bs["batches"] if b["nik_notaris"] == "0000000000000000"]
+    assert len(sample_batches) == 1
+    dl = client.get(f"/api/v1/batches/{sample_batches[0]['id']}/raw-download")
+    assert dl.status_code == 200
+    assert dl.content[:2] == b"PK"  # valid .xlsx zip signature
+
+    # Version history endpoint returns only [1]
+    vers = client.get(f"/api/v1/batches/{sample_batches[0]['id']}/versions").json()
+    assert [v["version_no"] for v in vers] == [1]
+
+    # Audit log captures login, uploads, assignment, raw download
+    logs = client.get("/api/v1/admin/audit-logs").json()
+    actions = {log["action"] for log in logs}
+    assert {"UPLOAD_COMMIT", "PPAT_ASSIGN", "RAW_DOWNLOAD"}.issubset(actions)
+
+    # Export XLSX works
+    exp_xlsx = client.get("/api/v1/transactions/export?format=xlsx&year=2026&month=11")
+    assert exp_xlsx.status_code == 200
+    assert exp_xlsx.content[:2] == b"PK"
+
+
+def test_uat1_sha256_integrity_and_no_double_counting(client: TestClient):
+    _login(client, "pkd")
+    expected_sha = hashlib.sha256(SAMPLE_EXCEL.read_bytes()).hexdigest()
+    bs = client.get("/api/v1/bootstrap").json()
+    sample_batches = [b for b in bs["batches"] if b["nik_notaris"] == "0000000000000000"]
+    assert len(sample_batches) == 1
+    final_batch = sample_batches[0]
+
+    assert final_batch["version_no"] == 1
+    assert final_batch["is_active_version"] is True
+    assert final_batch["file_sha256"] == expected_sha
+
+    dl = client.get(f"/api/v1/batches/{final_batch['id']}/raw-download")
+    assert dl.status_code == 200
+    assert hashlib.sha256(dl.content).hexdigest() == expected_sha
+
+    # Replaced upload must leave ONLY 200 rows, NEVER 400 rows
+    tx_res = client.get(f"/api/v1/transactions?year=2026&month=11&ppat_id={final_batch['ppat_id']}&page_size=200").json()
+    assert tx_res["total"] == 200
+
+
+def test_uat6_shifted_columns_fuzzy_remap_and_commit(client: TestClient):
+    _login(client, "pelayanan")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "DataPpat"
+    ws.append(["NAMA NOTARIS", "Notaris Uji Fuzzy, S.H."])
+    ws.append(["NIK NOTARIS", "6310991122334455"])
+    ws.append(["BULAN LAPORAN", "Desember", "TAHUN LAPORAN", 2026])
+    ws.append([])
+    # Shifted / renamed columns without "(5)..(31)" index row
+    ws.append(["NO", "NOMOR AKTA", "TANGGAL AKTA", "JENIS TRANSAKSI", "NAMA PENJUAL", "NAMA PEMBELI", "HARGA TRANSAKSI", "KOLOM ACAK"])
+    ws.append([1, "901/2026", "15/12/2026", "Penjualan", "Budi Santoso", "Siti Aminah", "Rp150.000.000", "abc"])
+    ws.append([2, "902/2026", "16/12/2026", "APHT", "Agus Salim", "Bank Kalsel", "200000000", "def"])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    r = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("shifted.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r.status_code == 200, r.text
+    batch = r.json()["batch"]
+    assert batch["mapping_mode"] == "FUZZY_AUTO"
+    assert batch["period_month"] == 12
+    assert batch["period_year"] == 2026
+    assert batch["total_rows"] == 2
+    assert batch["error_count"] == 0
+
+    # Manual remap column override works and switches mode to MANUAL_REMAP
+    rm = client.post(
+        f"/api/v1/uploads/{batch['id']}/remap",
+        json={"column_overrides": {"keterangan": 7}},
+    )
+    assert rm.status_code == 200, rm.text
+    assert rm.json()["batch"]["mapping_mode"] == "MANUAL_REMAP"
+    assert rm.json()["previewRows"][0]["keterangan"] == "abc"
+
+    cm = client.post(f"/api/v1/uploads/{batch['id']}/commit")
+    assert cm.status_code == 200, cm.text
+    assert cm.json()["status"] == "COMMITTED"
+
+
+def test_upload_security_guards_and_blocking_errors(client: TestClient):
+    _login(client, "pelayanan")
+
+    # Non-Excel extension rejected
+    r_ext = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("malware.exe", b"MZ1234", "application/octet-stream")},
+    )
+    assert r_ext.status_code == 400
+
+    # Corrupted .xlsx rejected
+    r_bad = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("broken.xlsx", b"not-a-zip-file", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r_bad.status_code == 400
+
+    # Missing required column blocks commit
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["NAMA NOTARIS", "Notaris Rusak"])
+    ws.append(["NIK NOTARIS", ""])
+    ws.append(["BULAN LAPORAN", "November", "TAHUN LAPORAN", 2026])
+    ws.append([])
+    ws.append(["NO", "NOMOR AKTA"])
+    ws.append([1, ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    r_err = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("missing_cols.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r_err.status_code == 200
+    err_batch = r_err.json()["batch"]
+    assert err_batch["error_count"] > 0
+    assert client.post(f"/api/v1/uploads/{err_batch['id']}/commit").status_code == 400
+    assert client.delete(f"/api/v1/uploads/{err_batch['id']}/cancel").status_code == 200
+
+
+def test_ppat_crud_reassign_scoping_and_dashboard_reconciliation(client: TestClient):
+    _login(client, "pkd")
+
+    # Invalid NIK length rejected
+    assert client.post("/api/v1/ppat", json={"nik_notaris": "12345", "nama_notaris": "Invalid"}).status_code == 400
+    # Duplicate NIK rejected
+    assert client.post("/api/v1/ppat", json={"nik_notaris": "0000000000000000", "nama_notaris": "Dup"}).status_code == 409
+
+    # Create valid PPAT assigned to Pengawasan II (id=3)
+    p = client.post(
+        "/api/v1/ppat",
+        json={"nik_notaris": "6310555566667777", "nama_notaris": "PPAT Uji Pindah", "assigned_section_id": 3},
+    )
+    assert p.status_code == 201
+    ppat_id = p.json()["id"]
+
+    # Reassign from Pengawasan II (3) -> Pengawasan III (4)
+    assert client.post(
+        f"/api/v1/ppat/{ppat_id}/assign",
+        json={"section_id": 4, "reason": "Rotasi wilayah"},
+    ).status_code == 200
+
+    # Pengawasan II must NOT see reassigned PPAT; Pengawasan III MUST see it
+    _login(client, "pengawasan2")
+    assert all(x["id"] != ppat_id for x in client.get("/api/v1/ppat").json())
+    _login(client, "pengawasan3")
+    assert any(x["id"] == ppat_id for x in client.get("/api/v1/ppat").json())
+
+    # Dashboard trends/breakdown/compliance reconcile with summary
+    _login(client, "pengawasan1")
+    summary = client.get("/api/v1/dashboard/summary?year=2026").json()
+    trends = client.get("/api/v1/dashboard/trends?year=2026").json()
+    breakdown = client.get("/api/v1/dashboard/breakdown?year=2026").json()
+    compliance = client.get("/api/v1/dashboard/compliance?year=2026").json()
+
+    assert sum(t["akta_count"] for t in trends) == summary["total_akta"]
+    assert round(sum(b["nilai_pengalihan"] for b in breakdown["byJenis"])) == round(summary["total_nilai_pengalihan"])
+    assert len(compliance) == summary["ppat_total_scoped"]
+
+
+def test_admin_user_validation_and_performance(client: TestClient):
+    _login(client, "pkd")
+    # PENGAWASAN without section_id rejected
+    assert (
+        client.post(
+            "/api/v1/admin/users",
+            json={
+                "username": "tanpa_seksi",
+                "full_name": "Tanpa Seksi",
+                "role": "PENGAWASAN",
+                "section_id": None,
+                "password": "password123",
+                "is_active": True,
+            },
+        ).status_code
+        == 400
+    )
+
+    # Create then deactivate user -> login blocked
+    u = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "uji_nonaktif",
+            "full_name": "Pegawai Nonaktif",
+            "role": "PELAYANAN",
+            "section_id": 1,
+            "password": "password123",
+            "is_active": True,
+        },
+    )
+    assert u.status_code == 200
+    uid = u.json()["id"]
+    assert (
+        client.patch(
+            f"/api/v1/admin/users/{uid}",
+            json={
+                "username": "uji_nonaktif",
+                "full_name": "Pegawai Nonaktif",
+                "role": "PELAYANAN",
+                "section_id": 1,
+                "is_active": False,
+            },
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/v1/auth/login", json={"username": "uji_nonaktif", "password": "password123"}).status_code == 403
+
+    # PRD §11 performance: 200-row upload preview <= 2s
+    _login(client, "pelayanan")
+    data = SAMPLE_EXCEL.read_bytes()
+    t0 = time.perf_counter()
+    r = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("perf_200.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    elapsed = time.perf_counter() - t0
+    assert r.status_code == 200
+    assert elapsed <= 2.0, f"200-row preview took {elapsed:.2f}s (PRD target <= 2.0s)"
+    assert client.delete(f"/api/v1/uploads/{r.json()['batch']['id']}/cancel").status_code == 200
+
+
+def test_pkd_user_role_password_and_delete(client: TestClient):
+    _login(client, "pkd")
+    me = client.get("/api/v1/auth/me").json()
+
+    # Cannot delete self
+    assert client.delete(f"/api/v1/admin/users/{me['id']}").status_code == 400
+    # Cannot demote or deactivate the sole active PKD account
+    assert (
+        client.patch(
+            f"/api/v1/admin/users/{me['id']}",
+            json={
+                "username": me["username"],
+                "full_name": me["full_name"],
+                "role": "PELAYANAN",
+                "section_id": 1,
+                "is_active": True,
+            },
+        ).status_code
+        == 400
+    )
+
+    # Create fresh employee user
+    u = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "pegawai_baru",
+            "full_name": "Pegawai Baru Batulicin",
+            "nip": "199801012023121001",
+            "role": "PELAYANAN",
+            "section_id": 1,
+            "password": "initialPassword1",
+            "is_active": True,
+        },
+    )
+    assert u.status_code == 200, u.text
+    uid = u.json()["id"]
+
+    # Too-short password reset rejected
+    assert (
+        client.patch(
+            f"/api/v1/admin/users/{uid}",
+            json={
+                "username": "pegawai_baru",
+                "full_name": "Pegawai Baru Batulicin",
+                "role": "PELAYANAN",
+                "section_id": 1,
+                "password": "123",
+                "is_active": True,
+            },
+        ).status_code
+        == 400
+    )
+
+    # Change role PELAYANAN -> PENGAWASAN (section 2) + reset password
+    upd = client.patch(
+        f"/api/v1/admin/users/{uid}",
+        json={
+            "username": "pegawai_baru",
+            "full_name": "Pegawai Baru Batulicin",
+            "nip": "199801012023121001",
+            "role": "PENGAWASAN",
+            "section_id": 2,
+            "password": "newPassword99",
+            "is_active": True,
+        },
+    )
+    assert upd.status_code == 200, upd.text
+    assert upd.json()["role"] == "PENGAWASAN"
+
+    # Login with old password fails, new password succeeds
+    assert client.post("/api/v1/auth/login", json={"username": "pegawai_baru", "password": "initialPassword1"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"username": "pegawai_baru", "password": "newPassword99"}).status_code == 200
+
+    # Back to PKD: deleting a user WITH audit history returns 409
+    _login(client, "pkd")
+    assert client.delete(f"/api/v1/admin/users/{uid}").status_code == 409
+
+    # Fresh user WITHOUT any history can be permanently deleted
+    u2 = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "pegawai_hapus",
+            "full_name": "Pegawai Sementara",
+            "role": "PELAYANAN",
+            "section_id": 1,
+            "password": "tempPassword1",
+            "is_active": True,
+        },
+    )
+    assert u2.status_code == 200
+    uid2 = u2.json()["id"]
+    assert client.delete(f"/api/v1/admin/users/{uid2}").status_code == 200
+    assert all(x["id"] != uid2 for x in client.get("/api/v1/admin/users").json())
+
+
+def test_multi_section_scope(client: TestClient):
+    _login(client, "pkd")
+    url = "/api/v1/dashboard/summary"
+    params = {"year": 2026, "month": 11}
+
+    def summary(scope):
+        response = client.get(url, params={**params, "section_id": scope})
+        assert response.status_code == 200
+        return response.json()
+
+    for scope in ("2,4", "2,UNASSIGNED"):
+        combined = summary(scope)
+        parts = [summary(key) for key in scope.split(",")]
+        for field in ("total_akta", "total_nilai_pengalihan", "ppat_total_scoped", "ppat_reported_scoped"):
+            assert combined[field] == sum(part[field] for part in parts)
+        query = {**params, "section_id": scope}
+        compliance = client.get("/api/v1/dashboard/compliance", params=query)
+        assert len(compliance.json()) == combined["ppat_total_scoped"]
+        export = client.get("/api/v1/transactions/export", params={**query, "format": "csv"})
+        assert export.status_code == 200
+        assert len(export.text.splitlines()) == combined["total_akta"] + 1
+
+    assert client.get(url, params={"section_id": "2,invalid"}).status_code == 400
+    _login(client, "pengawasan1")
+    for path in (url, "/api/v1/transactions/export", "/api/v1/dashboard/compliance"):
+        assert client.get(path, params={"section_id": "2,4"}).status_code == 403

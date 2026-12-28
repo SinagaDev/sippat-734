@@ -1,0 +1,61 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { appService } from '$lib/api/store.svelte';
+	import { detailUrl, readSections } from '$lib/dashboard';
+	import { periodLabel } from '$lib/format';
+
+	const params = $derived(page.url.searchParams);
+	const year = $derived(Number(params.get('year')) || 2026);
+	const month = $derived(Number(params.get('month')) || null);
+	const ppat = $derived(Number(params.get('ppat')) || null);
+	const pkd = $derived(appService.currentUser?.role === 'PKD');
+	const sections = $derived(pkd ? readSections(params) : []);
+	const rows = $derived(appService.currentUser ? appService.getComplianceMatrix(year, sections, ppat).map((row) => {
+		const reports = row.months.filter((m) => (!month || m.month === month) && m.status !== 'MISSING');
+		return { ...row, reported: reports.length > 0, count: reports.reduce((n, m) => n + m.akta_count, 0) };
+	}) : []);
+	const reported = $derived(rows.filter((row) => row.reported).length);
+	let status = $state('all');
+	const visible = $derived(rows.filter((row) => status === 'all' || row.reported === (status === 'reported')));
+</script>
+
+<svelte:head><title>Kepatuhan PPAT — SIPPAT 734</title></svelte:head>
+
+<div class="title-row">
+	<div>
+		<h1>Kepatuhan PPAT</h1>
+		<p class="title-sub">{periodLabel(month, year)} · {reported} dari {rows.length} PPAT aktif sudah melapor</p>
+	</div>
+	<select class="control-select" aria-label="Status pelaporan" bind:value={status}>
+		<option value="all">Semua PPAT ({rows.length})</option>
+		<option value="reported">Sudah lapor ({reported})</option>
+		<option value="missing">Belum lapor ({rows.length - reported})</option>
+	</select>
+</div>
+<section class="panel">
+	{#if visible.length}
+		<div class="table-wrap">
+			<table class="data-table">
+				<thead><tr><th>PPAT / Notaris</th><th>Seksi</th><th>Status</th><th class="num-col">Akta</th></tr></thead>
+				<tbody>
+					{#each visible as row (row.ppat_id)}
+						<tr>
+							<td>{row.nama_notaris}<span class="cell-sub mono-id">{row.nik_notaris}</span></td>
+							<td>{row.section_name ?? 'Tanpa seksi'}</td>
+							<td><span class={row.reported ? 'pill pos' : 'pill warn'}>
+								{row.reported ? 'Sudah lapor' : 'Belum lapor'}
+							</span></td>
+							<td class="num-col">
+								{#if row.count}
+									<a class="btn-link" href={detailUrl({ year, month, section_ids: sections, ppat_id: row.ppat_id })}>{row.count} akta →</a>
+								{:else}—{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{:else}
+		<div class="empty-box">Tidak ada PPAT yang sesuai dengan filter.</div>
+	{/if}
+</section>

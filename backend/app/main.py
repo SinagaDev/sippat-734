@@ -1,0 +1,59 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+
+from .config import settings
+from .database import Base, SessionLocal, engine
+from .routes import admin, analytics, auth, uploads
+from .seed import ensure_seed_data
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.raw_upload_path.mkdir(parents=True, exist_ok=True)
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        ensure_seed_data(db)
+    yield
+
+
+app = FastAPI(
+    title="SIPPAT 734 API — KPP Pratama Batulicin",
+    version="1.0.0",
+    docs_url="/docs" if settings.APP_ENV != "production" else None,
+    redoc_url=None,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+API_PREFIX = "/api/v1"
+app.include_router(auth.router, prefix=API_PREFIX)
+app.include_router(uploads.router, prefix=API_PREFIX)
+app.include_router(analytics.router, prefix=API_PREFIX)
+app.include_router(admin.router, prefix=API_PREFIX)
+
+
+@app.get("/api/v1/health")
+def health():
+    return {"status": "ok", "service": "sippat-734-backend", "env": settings.APP_ENV}
+
+
+_static_root = settings.static_dir_path
+if _static_root is not None:
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Endpoint tidak ditemukan.")
+        candidate = (_static_root / full_path).resolve()
+        if full_path and candidate.is_relative_to(_static_root) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(_static_root / "index.html")
