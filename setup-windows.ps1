@@ -128,7 +128,7 @@ env_text = "\n".join([
     "COOKIE_SAMESITE=lax",
     "JWT_EXPIRE_HOURS=10",
     "ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000",
-    "SEED_DEMO_DATA=true",
+    "SEED_DEMO_DATA=false",
     "SEED_SAMPLE_PASSWORD=batulicin734",
     "",
 ])

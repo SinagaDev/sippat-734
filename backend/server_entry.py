@@ -22,15 +22,19 @@ def _log_path() -> Path:
 
 
 def _configure_frozen_streams(log_file: Path) -> None:
-    # PyInstaller --noconsole on Windows leaves stdout/stderr as None, which breaks uvicorn/logging.
-    if sys.stdout is None:
-        sys.stdout = open(log_file, "a", encoding="utf-8", buffering=1)
-    if sys.stderr is None:
-        sys.stderr = sys.stdout
+    # Tauri spawns with Stdio::null() (NUL handle), so sys.stdout may not be None on Windows.
+    if getattr(sys, "frozen", False):
+        stream = open(log_file, "a", encoding="utf-8", buffering=1)
+        sys.stdout = stream
+        sys.stderr = stream
+    elif sys.stdout is None:
+        stream = open(log_file, "a", encoding="utf-8", buffering=1)
+        sys.stdout = stream
+        sys.stderr = stream
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=[logging.StreamHandler(sys.stderr)],
+        handlers=[logging.FileHandler(log_file, encoding="utf-8")],
         force=True,
     )
 

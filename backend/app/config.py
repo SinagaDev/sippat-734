@@ -39,7 +39,7 @@ def _ensure_frozen_env(root: Path) -> None:
                 "RAW_UPLOAD_DIR=./data/raw_uploads",
                 "COOKIE_SECURE=false",
                 "COOKIE_SAMESITE=lax",
-                "SEED_DEMO_DATA=true",
+                "SEED_DEMO_DATA=false",
                 "SEED_SAMPLE_PASSWORD=batulicin734",
                 "",
             ]
@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 10
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
-    SEED_DEMO_DATA: bool = True
+    SEED_DEMO_DATA: bool = False
     SEED_SAMPLE_PASSWORD: str = "batulicin734"
 
     @property
