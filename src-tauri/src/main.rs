@@ -21,21 +21,32 @@ fn health_ok() -> bool {
     let Ok(addr) = SERVER_ADDR.parse::<SocketAddr>() else {
         return false;
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
     let req = format!("GET /api/v1/health HTTP/1.1\r\nHost: {SERVER_ADDR}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
-    let mut buf = [0u8; 256];
-    match stream.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            let text = String::from_utf8_lossy(&buf[..n]);
-            text.contains("200") && text.contains("sippat-734-backend")
-        }
+    // Read full response because Windows loopback may deliver headers and body in separate TCP packets.
+    let mut text = String::new();
+    match stream.read_to_string(&mut text) {
+        Ok(n) if n > 0 => text.contains("200") && text.contains("sippat-734-backend"),
         _ => false,
+    }
+}
+
+fn set_status(app_handle: &tauri::AppHandle, msg: &str) {
+    if let Some(win) = app_handle.get_webview_window("main") {
+        let escaped = msg
+            .replace('\\', "\\\\")
+            .replace('\'', "\\'")
+            .replace('\r', " ")
+            .replace('\n', " ");
+        let _ = win.eval(&format!(
+            "var el = document.getElementById('status'); if (el) el.textContent = '{escaped}';"
+        ));
     }
 }
 
@@ -54,9 +65,11 @@ fn find_sidecar_binary() -> Option<PathBuf> {
     None
 }
 
-fn spawn_sidecar() -> Option<Child> {
-    let bin = find_sidecar_binary()?;
-    let mut cmd = Command::new(bin);
+fn spawn_sidecar() -> Result<Child, String> {
+    let bin = find_sidecar_binary().ok_or_else(|| {
+        "File sippat734-server.exe tidak ditemukan di folder instalasi aplikasi.".to_string()
+    })?;
+    let mut cmd = Command::new(&bin);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -68,7 +81,8 @@ fn spawn_sidecar() -> Option<Child> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    cmd.spawn().ok()
+    cmd.spawn()
+        .map_err(|e| format!("Gagal menjalankan {}: {e}", bin.display()))
 }
 
 fn main() {
@@ -77,18 +91,28 @@ fn main() {
         .setup(|app| {
             let app_handle = app.handle().clone();
 
+            let mut spawn_err: Option<String> = None;
             if !health_ok() {
-                if let Some(child) = spawn_sidecar() {
-                    if let Some(state) = app_handle.try_state::<SidecarState>() {
-                        if let Ok(mut guard) = state.0.lock() {
-                            *guard = Some(child);
+                match spawn_sidecar() {
+                    Ok(child) => {
+                        if let Some(state) = app_handle.try_state::<SidecarState>() {
+                            if let Ok(mut guard) = state.0.lock() {
+                                *guard = Some(child);
+                            }
                         }
                     }
+                    Err(e) => spawn_err = Some(e),
                 }
             }
 
             thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(45);
+                if let Some(err) = spawn_err {
+                    thread::sleep(Duration::from_millis(500));
+                    set_status(&app_handle, &err);
+                    return;
+                }
+
+                let deadline = Instant::now() + Duration::from_secs(60);
                 while Instant::now() < deadline {
                     if health_ok() {
                         if let Some(win) = app_handle.get_webview_window("main") {
@@ -98,14 +122,30 @@ fn main() {
                         }
                         return;
                     }
+
+                    if let Some(state) = app_handle.try_state::<SidecarState>() {
+                        if let Ok(mut guard) = state.0.lock() {
+                            if let Some(child) = guard.as_mut() {
+                                if let Ok(Some(status)) = child.try_wait() {
+                                    set_status(
+                                        &app_handle,
+                                        &format!(
+                                            "Server lokal berhenti (kode {status}). Periksa log di %LOCALAPPDATA%\\SIPPAT734\\data\\server.log"
+                                        ),
+                                    );
+                                    return;
+                                }
+                            }
+                        }
+                    }
+
                     thread::sleep(Duration::from_millis(300));
                 }
 
-                if let Some(win) = app_handle.get_webview_window("main") {
-                    let _ = win.eval(
-                        "document.getElementById('status').textContent = 'Gagal menyalakan server lokal di port 8000. Periksa log di %LOCALAPPDATA%\\\\SIPPAT734\\\\data\\\\server.log';",
-                    );
-                }
+                set_status(
+                    &app_handle,
+                    "Gagal menyalakan server lokal di port 8000. Periksa log di %LOCALAPPDATA%\\SIPPAT734\\data\\server.log",
+                );
             });
 
             Ok(())

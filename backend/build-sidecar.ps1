@@ -42,10 +42,12 @@ try {
         --specpath (Join-Path $Backend 'build\pyi-spec') `
         --add-data "$StaticDist;static_web" `
         --hidden-import uvicorn.logging `
-        --hidden-import uvicorn.loops.auto `
-        --hidden-import uvicorn.protocols.http.auto `
-        --hidden-import uvicorn.protocols.websockets.auto `
+        --hidden-import uvicorn.loops.asyncio `
+        --hidden-import uvicorn.protocols.http.h11_impl `
         --hidden-import uvicorn.lifespan.on `
+        --hidden-import h11 `
+        --hidden-import multipart `
+        --hidden-import python_multipart `
         --hidden-import sqlalchemy.dialects.sqlite `
         --hidden-import sqlalchemy.dialects.mysql `
         --hidden-import sqlalchemy.dialects.mysql.pymysql `
@@ -53,11 +55,16 @@ try {
         --hidden-import cryptography `
         --hidden-import argon2 `
         --hidden-import argon2.low_level `
+        --hidden-import _argon2_cffi_bindings `
+        --hidden-import cffi `
         --hidden-import rapidfuzz `
         --hidden-import openpyxl `
+        --collect-all _argon2_cffi_bindings `
+        --collect-all cryptography `
         --collect-submodules argon2 `
         --collect-submodules rapidfuzz `
         --collect-submodules pymysql `
+        --collect-submodules h11 `
         server_entry.py
 } finally {
     Pop-Location
