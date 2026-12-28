@@ -356,4 +356,13 @@
 			</main>
 		</div>
 	</div>
+{:else}
+	<div style="min-height: 100svh; display: grid; place-items: center; background: var(--canvas); color: var(--muted); font-size: 14px;">
+		<div style="text-align: center; display: grid; gap: 10px;">
+			<div>Memuat sesi SIPPAT 734…</div>
+			{#if appService.initialized}
+				<a href="/login" class="btn-link">Kembali ke halaman masuk</a>
+			{/if}
+		</div>
+	</div>
 {/if}

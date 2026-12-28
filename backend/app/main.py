@@ -54,11 +54,21 @@ def health():
 
 _static_root = settings.static_dir_path
 if _static_root is not None:
+    _ASSET_EXTS = {".js", ".mjs", ".css", ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".json", ".xlsx", ".map"}
+    _NO_CACHE_HEADERS = {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Pragma": "no-cache",
+    }
+
     @app.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str):
-        if full_path.startswith("api/"):
+        if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Endpoint tidak ditemukan.")
         candidate = (_static_root / full_path).resolve()
         if full_path and candidate.is_relative_to(_static_root) and candidate.is_file():
+            if full_path in ("index.html", "_app/env.js"):
+                return FileResponse(candidate, headers=_NO_CACHE_HEADERS)
             return FileResponse(candidate)
-        return FileResponse(_static_root / "index.html")
+        if full_path.startswith("_app/") or any(full_path.lower().endswith(ext) for ext in _ASSET_EXTS):
+            raise HTTPException(status_code=404, detail="Berkas statis tidak ditemukan.")
+        return FileResponse(_static_root / "index.html", headers=_NO_CACHE_HEADERS)

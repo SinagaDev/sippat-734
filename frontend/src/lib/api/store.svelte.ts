@@ -157,7 +157,7 @@ class AppService {
 		return (await res.json()) as T;
 	}
 
-	async hydrateFromBackend(): Promise<void> {
+	async hydrateFromBackend(throwOnError = false): Promise<void> {
 		try {
 			// shortcut: role-scoped bootstrap keeps existing synchronous reactive views clean; switch individual views to paginated endpoints if rows exceed ~5k
 			const data = await this.apiJson<{
@@ -183,9 +183,14 @@ class AppService {
 				transactions: data.transactions,
 				audit_logs: data.audit_logs
 			};
-		} catch {
+		} catch (err) {
 			this.currentUser = null;
 			this.db = emptyDb();
+			if (throwOnError) {
+				throw err instanceof Error
+					? err
+					: new Error('Gagal memuat data sesi dari server.');
+			}
 		}
 	}
 
@@ -277,7 +282,7 @@ class AppService {
 				body: JSON.stringify({ username, password })
 			});
 			this.currentUser = user;
-			await this.hydrateFromBackend();
+			await this.hydrateFromBackend(true);
 			return user;
 		}
 
