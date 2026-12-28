@@ -96,6 +96,27 @@ def ensure_seed_data(db: Session) -> None:
         for section in sections:
             if section.section_type == "PENGAWASAN" and section.code not in codes and section.name.casefold() not in names:
                 db.add(section)
+        db.flush()
+        sec_by_code = {s.code.upper(): s for s in db.scalars(select(Section)).all()}
+        existing_usernames = {u.username.lower() for u in db.scalars(select(User)).all()}
+        extra_pw_hash = None
+        for uname, fname, nip, sec_code in (
+            ("pengawasan4", "Akun Seksi Pengawasan IV", None, "PENGAWASAN_4"),
+            ("pengawasan5", "Akun Seksi Pengawasan V", None, "PENGAWASAN_5"),
+        ):
+            if uname not in existing_usernames and sec_code in sec_by_code:
+                if extra_pw_hash is None:
+                    extra_pw_hash = hash_password(settings.SEED_SAMPLE_PASSWORD)
+                db.add(
+                    User(
+                        username=uname,
+                        full_name=fname,
+                        nip=nip,
+                        password_hash=extra_pw_hash,
+                        role="PENGAWASAN",
+                        section_id=sec_by_code[sec_code].id,
+                    )
+                )
         db.commit()
         return
 
@@ -110,6 +131,8 @@ def ensure_seed_data(db: Session) -> None:
         User(username="pengawasan1", full_name="Hendra Saputra, S.E.", nip="198908212013101002", password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_1"].id),
         User(username="pengawasan2", full_name="Muhammad Fauzan, S.Pn.", nip="199103092015021004", password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_2"].id),
         User(username="pengawasan3", full_name="Dewi Kartikasari, S.Ak.", nip="199211172015022003", password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_3"].id),
+        User(username="pengawasan4", full_name="Akun Seksi Pengawasan IV", nip=None, password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_4"].id),
+        User(username="pengawasan5", full_name="Akun Seksi Pengawasan V", nip=None, password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_5"].id),
     ]
     db.add_all(users)
     db.flush()

@@ -159,6 +159,28 @@ export function createInitialSeedDatabase(): SeedDatabase {
 			section_name: 'Seksi Pengawasan III',
 			is_active: true,
 			last_login_at: '2026-12-27T14:50:00+08:00'
+		},
+		{
+			id: 6,
+			username: 'pengawasan4',
+			full_name: 'Akun Seksi Pengawasan IV',
+			nip: null,
+			role: 'PENGAWASAN',
+			section_id: 5,
+			section_name: 'Seksi Pengawasan IV',
+			is_active: true,
+			last_login_at: null
+		},
+		{
+			id: 7,
+			username: 'pengawasan5',
+			full_name: 'Akun Seksi Pengawasan V',
+			nip: null,
+			role: 'PENGAWASAN',
+			section_id: 7,
+			section_name: 'Seksi Pengawasan V',
+			is_active: true,
+			last_login_at: null
 		}
 	];
 
@@ -167,7 +189,9 @@ export function createInitialSeedDatabase(): SeedDatabase {
 		pelayanan: 'batulicin734',
 		pengawasan1: 'batulicin734',
 		pengawasan2: 'batulicin734',
-		pengawasan3: 'batulicin734'
+		pengawasan3: 'batulicin734',
+		pengawasan4: 'batulicin734',
+		pengawasan5: 'batulicin734'
 	};
 
 	const ppats: PPATRecord[] = [
