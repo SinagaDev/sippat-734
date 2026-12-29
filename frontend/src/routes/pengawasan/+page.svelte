@@ -4,17 +4,16 @@
 	import type { EChartsOption } from 'echarts';
 	import { appService } from '$lib/api/store.svelte';
 	import ComplianceMatrix from '$lib/components/ComplianceMatrix.svelte';
+	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
 	import EChart from '$lib/components/EChart.svelte';
 	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
-		availableYears,
 		formatCompactIDR,
 		formatDateTimeID,
 		formatDelta,
 		formatIDR,
 		formatInt,
 		formatPct,
-		latestReportedMonth,
 		MONTH_NAMES_ID
 	} from '$lib/format';
 	import { onMount } from 'svelte';
@@ -30,17 +29,7 @@
 
 	const defaultYear = new Date().getFullYear();
 	let selectedYear = $state(defaultYear);
-	let selectedMonth = $state<number | null>(
-		latestReportedMonth(appService.db.batches, defaultYear)
-	);
-	let defaultMonthApplied = $state(appService.db.batches.length > 0);
-	$effect(() => {
-		if (!defaultMonthApplied && appService.db.batches.length > 0) {
-			selectedMonth = latestReportedMonth(appService.db.batches, selectedYear);
-			defaultMonthApplied = true;
-		}
-	});
-	const yearOptions = $derived(availableYears(appService.db.batches, selectedYear));
+	let selectedMonths = $state<number[]>([]);
 	let selectedPpatId = $state<number | null>(null);
 	let selectedJenis = $state<JenisTransaksiCode | null>(null);
 	let selectedKec = $state<string | null>(null);
@@ -48,19 +37,21 @@
 	let exportBanner = $state('');
 
 	function capture() {
-		return { selectedYear, selectedMonth, selectedJenis, selectedPpatId, selectedKec, trendMetric };
+		return { selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKec, trendMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonth, selectedJenis, selectedPpatId, selectedKec, trendMetric } = value);
+			({ selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKec, trendMetric } = value);
 		}
 	};
 
+	const selectedMonth = $derived(selectedMonths.length === 1 ? selectedMonths[0] : null);
 	const filter = $derived<DashboardFilter>({
 		year: selectedYear,
 		month: selectedMonth,
+		months: selectedMonths.length ? selectedMonths : undefined,
 		ppat_id: selectedPpatId,
 		jenis_transaksi_code: selectedJenis,
 		objek_kec: selectedKec
@@ -91,7 +82,7 @@
 
 	$effect(() => {
 		if (!appService.isLiveApi || !appService.currentUser) return;
-		const f = { ...filter };
+		const f = { ...filter, months: filter.months ? [...filter.months] : undefined };
 		const seq = ++fetchSeq;
 		Promise.all([
 			appService.fetchDashboardSummary(f),
@@ -233,7 +224,7 @@
 						borderRadius: [5, 5, 0, 0],
 						color: (params) => {
 							const monthNo = params.dataIndex + 1;
-							return selectedMonth === monthNo ? '#ffca28' : '#2363bf';
+							return selectedMonths.includes(monthNo) ? '#ffca28' : '#2363bf';
 						}
 					},
 					data: values
@@ -362,26 +353,14 @@
 
 	<!-- GLOBAL FILTER BAR -->
 	<div class="scope-bar">
-		<select class="control-select num" bind:value={selectedYear} aria-label="Tahun laporan">
-			{#each yearOptions as yr (yr)}
-				<option value={yr}>Tahun {yr}</option>
-			{/each}
-		</select>
-
-		<select
-			class="control-select"
-			value={selectedMonth ?? ''}
-			onchange={(e) => {
-				const v = (e.currentTarget as HTMLSelectElement).value;
-				selectedMonth = v === '' ? null : Number(v);
+		<PeriodRangePicker
+			year={selectedYear}
+			months={selectedMonths}
+			onchange={({ year, months }) => {
+				selectedYear = year;
+				selectedMonths = months;
 			}}
-			aria-label="Periode bulan laporan"
-		>
-			<option value="">Seluruh bulan (YTD)</option>
-			{#each MONTH_NAMES_ID as mName, idx (mName)}
-				<option value={idx + 1}>{mName}</option>
-			{/each}
-		</select>
+		/>
 
 		<select
 			class="control-select"
@@ -428,13 +407,13 @@
 			{/each}
 		</select>
 
-		{#if selectedPpatId || selectedKec || selectedJenis || selectedYear !== defaultYear}
+		{#if selectedPpatId || selectedKec || selectedJenis || selectedMonths.length > 0 || selectedYear !== defaultYear}
 			<button
 				type="button"
 				class="btn-link"
 				onclick={() => {
 					selectedYear = defaultYear;
-					selectedMonth = latestReportedMonth(appService.db.batches, defaultYear);
+					selectedMonths = [];
 					selectedPpatId = null;
 					selectedKec = null;
 					selectedJenis = null;
@@ -538,15 +517,17 @@
 				ariaLabel="Grafik tren bulanan laporan PPAT"
 				onSelect={({ dataIndex }) => {
 					const m = dataIndex + 1;
-					selectedMonth = selectedMonth === m ? null : m;
+					selectedMonths = selectedMonths.length === 1 && selectedMonths[0] === m ? [] : [m];
 				}}
 			/>
 
 			<div class="panel-foot">
 				<span class="panel-meta">
-					{selectedMonth
-						? `Menyorot bulan ${MONTH_NAMES_ID[selectedMonth - 1]} ${selectedYear} (klik batang sama untuk tampilkan setahun)`
-						: `Menampilkan akumulasi seluruh bulan ${selectedYear}`}
+					{selectedMonths.length === 1
+						? `Menyorot bulan ${MONTH_NAMES_ID[selectedMonths[0] - 1]} ${selectedYear} (klik batang sama untuk tampilkan YTD)`
+						: selectedMonths.length > 1
+							? `Menyorot rentang ${summary.period_label}`
+							: `Menampilkan akumulasi YTD ${selectedYear}`}
 				</span>
 				<span class="num" style="font-size: 13px; font-weight: 500;">
 					Total NJOP: {formatCompactIDR(summary.total_njop)}
@@ -704,7 +685,7 @@
 			showSection={appService.currentUser?.role === 'PKD'}
 			onSelectCell={(ppatId, month) => {
 				selectedPpatId = ppatId;
-				selectedMonth = month;
+				selectedMonths = [month];
 			}}
 		/>
 	</div>

@@ -309,15 +309,17 @@
 					aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
 					title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
 				>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<rect x="3" y="4" width="18" height="16" rx="2" />
-						<path d="M9 4v16" />
-						{#if sidebarCollapsed}
-							<path d="m13 9 3 3-3 3" />
-						{:else}
-							<path d="m15 9-3 3 3 3" />
-						{/if}
-					</svg>
+					{#if sidebarCollapsed}
+						<!-- Material Symbols: left_panel_open -->
+						<svg class="mat-icon" viewBox="0 -960 960 960" aria-hidden="true">
+							<path d="M500-320v-320l160 160-160 160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"/>
+						</svg>
+					{:else}
+						<!-- Material Symbols: left_panel_close -->
+						<svg class="mat-icon" viewBox="0 -960 960 960" aria-hidden="true">
+							<path d="M660-320v-320L500-480l160 160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"/>
+						</svg>
+					{/if}
 				</button>
 				<span class="mobile-title">SIPPAT 734</span>
 

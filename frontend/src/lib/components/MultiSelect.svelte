@@ -78,7 +78,7 @@
 		{/if}
 		<div class="actions-row">
 			<button type="button" class="btn-link" disabled={!selected.length} onclick={() => onchange([])}>
-				Semua / Reset
+				Reset
 			</button>
 			{#if filtered.length > 0 && filtered.length <= 50}
 				<button

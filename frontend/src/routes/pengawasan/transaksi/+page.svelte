@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
+	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
 	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import type {
 		AnomalyFilterType,
@@ -26,13 +27,11 @@
 	import { appService } from '$lib/api/store.svelte';
 	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
-		availableYears,
 		formatArea,
 		formatCompactIDR,
 		formatIDR,
 		formatInt,
 		formatPct,
-		MONTH_NAMES_ID,
 		monthLabel
 	} from '$lib/format';
 	import { onMount } from 'svelte';
@@ -50,11 +49,6 @@
 	];
 	const ANOMALY_LABEL_MAP = new Map(ANOMALY_OPTIONS.map((o) => [o.value, o.label]));
 
-	const MONTH_OPTIONS: MultiSelectOption<number>[] = MONTH_NAMES_ID.map((m, i) => ({
-		value: i + 1,
-		label: m
-	}));
-
 	const JENIS_OPTIONS: MultiSelectOption<JenisTransaksiCode>[] = Object.entries(
 		JENIS_TRANSAKSI_LABELS
 	).map(([code, label]) => ({ value: code as JenisTransaksiCode, label }));
@@ -71,7 +65,6 @@
 	const isPkd = $derived(appService.currentUser?.role === 'PKD');
 
 	let filterYear = $state(Number(page.url.searchParams.get('year')) || new Date().getFullYear());
-	const yearOptions = $derived(availableYears(appService.db.batches, filterYear));
 	let filterMonths = $state<number[]>(readIntList(page.url.searchParams, 'months', 'month'));
 	let filterSection = $state<SectionKey[]>(readSections(page.url.searchParams));
 	let filterPpats = $state<number[]>(readIntList(page.url.searchParams, 'ppats', 'ppat'));
@@ -711,18 +704,13 @@
 		aria-label="Filter teks transaksi"
 	/>
 
-	<select class="control-select num" bind:value={filterYear} aria-label="Tahun">
-		{#each yearOptions as yr (yr)}
-			<option value={yr}>{yr}</option>
-		{/each}
-	</select>
-
-	<MultiSelect
-		options={MONTH_OPTIONS}
-		selected={filterMonths}
-		placeholder="Semua bulan"
-		searchable={false}
-		onchange={(vals) => (filterMonths = vals)}
+	<PeriodRangePicker
+		year={filterYear}
+		months={filterMonths}
+		onchange={({ year, months }) => {
+			filterYear = year;
+			filterMonths = months;
+		}}
 	/>
 
 	{#if isPkd}

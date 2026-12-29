@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { detailUrl } from '$lib/dashboard';
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
+	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
 	import type {
 		BreakdownItem,
 		DashboardFilter,
@@ -15,49 +16,39 @@
 	import ComplianceMatrix from '$lib/components/ComplianceMatrix.svelte';
 	import EChart from '$lib/components/EChart.svelte';
 	import {
-		availableYears,
 		formatCompactIDR,
 		formatDateTimeID,
 		formatDelta,
 		formatIDR,
 		formatInt,
 		formatPct,
-		latestReportedMonth,
 		MONTH_NAMES_ID
 	} from '$lib/format';
 
 	const defaultYear = new Date().getFullYear();
 	let selectedYear = $state(defaultYear);
-	let selectedMonth = $state<number | null>(
-		latestReportedMonth(appService.db.batches, defaultYear)
-	);
-	let defaultMonthApplied = $state(appService.db.batches.length > 0);
-	$effect(() => {
-		if (!defaultMonthApplied && appService.db.batches.length > 0) {
-			selectedMonth = latestReportedMonth(appService.db.batches, selectedYear);
-			defaultMonthApplied = true;
-		}
-	});
+	let selectedMonths = $state<number[]>([]);
 	let selectedSection = $state<SectionKey[]>([]);
 	let trendMetric = $state<'setoran' | 'nilai' | 'akta'>('setoran');
 	let sectionMetric = $state<'setoran' | 'nilai'>('setoran');
 	let exportInfo = $state('');
-	const yearOptions = $derived(availableYears(appService.db.batches, selectedYear));
 
 	function capture() {
-		return { selectedYear, selectedMonth, selectedSection, trendMetric, sectionMetric };
+		return { selectedYear, selectedMonths, selectedSection, trendMetric, sectionMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonth, selectedSection, trendMetric, sectionMetric } = value);
+			({ selectedYear, selectedMonths, selectedSection, trendMetric, sectionMetric } = value);
 		}
 	};
 
+	const selectedMonth = $derived(selectedMonths.length === 1 ? selectedMonths[0] : null);
 	const filter = $derived<DashboardFilter>({
 		year: selectedYear,
 		month: selectedMonth,
+		months: selectedMonths.length ? selectedMonths : undefined,
 		section_ids: selectedSection
 	});
 
@@ -84,7 +75,11 @@
 
 	$effect(() => {
 		if (!appService.isLiveApi || !appService.currentUser) return;
-		const f = { ...filter, section_ids: [...(filter.section_ids ?? [])] };
+		const f = {
+			...filter,
+			months: filter.months ? [...filter.months] : undefined,
+			section_ids: [...(filter.section_ids ?? [])]
+		};
 		const seq = ++fetchSeq;
 		Promise.all([
 			appService.fetchDashboardSummary(f),
@@ -208,7 +203,7 @@
 						borderRadius: [5, 5, 0, 0],
 						color: (params) => {
 							const monthNo = params.dataIndex + 1;
-							return selectedMonth === monthNo ? '#ffca28' : '#2363bf';
+							return selectedMonths.includes(monthNo) ? '#ffca28' : '#2363bf';
 						}
 					},
 					data: values
@@ -404,26 +399,14 @@
 	{/if}
 
 	<div class="scope-bar">
-		<select class="control-select num" bind:value={selectedYear} aria-label="Tahun laporan">
-			{#each yearOptions as yr (yr)}
-				<option value={yr}>Tahun {yr}</option>
-			{/each}
-		</select>
-
-		<select
-			class="control-select"
-			value={selectedMonth ?? ''}
-			onchange={(e) => {
-				const v = (e.currentTarget as HTMLSelectElement).value;
-				selectedMonth = v === '' ? null : Number(v);
+		<PeriodRangePicker
+			year={selectedYear}
+			months={selectedMonths}
+			onchange={({ year, months }) => {
+				selectedYear = year;
+				selectedMonths = months;
 			}}
-			aria-label="Bulan laporan"
-		>
-			<option value="">Seluruh bulan (YTD)</option>
-			{#each MONTH_NAMES_ID as mName, idx (mName)}
-				<option value={idx + 1}>{mName}</option>
-			{/each}
-		</select>
+		/>
 
 		<SectionFilter selected={selectedSection} onchange={(ids) => { selectedSection = ids; }} />
 
@@ -520,15 +503,17 @@
 				ariaLabel="Grafik tren bulanan setoran NTPN dan nilai pengalihan PPAT"
 				onSelect={({ dataIndex }) => {
 					const m = dataIndex + 1;
-					selectedMonth = selectedMonth === m ? null : m;
+					selectedMonths = selectedMonths.length === 1 && selectedMonths[0] === m ? [] : [m];
 				}}
 			/>
 
 			<div class="panel-foot">
 				<span class="panel-meta">
-					{selectedMonth
-						? `Menyorot bulan ${MONTH_NAMES_ID[selectedMonth - 1]} ${selectedYear} (klik batang sama untuk tampilkan setahun)`
-						: `Menampilkan akumulasi seluruh bulan ${selectedYear}`}
+					{selectedMonths.length === 1
+						? `Menyorot bulan ${MONTH_NAMES_ID[selectedMonths[0] - 1]} ${selectedYear} (klik batang sama untuk tampilkan YTD)`
+						: selectedMonths.length > 1
+							? `Menyorot rentang ${summary.period_label}`
+							: `Menampilkan akumulasi YTD ${selectedYear}`}
 				</span>
 				<span class="num" style="font-size: 13px; font-weight: 500;">
 					Total Setoran: {formatCompactIDR(summary.total_setoran)} · NJOP: {formatCompactIDR(summary.total_njop)}
@@ -695,6 +680,6 @@
 		year={selectedYear}
 		{selectedMonth}
 		showSection={true}
-		onSelectCell={(ppat_id, month) => goto(detailUrl({ ...filter, ppat_id, month }))}
+		onSelectCell={(ppat_id, month) => goto(detailUrl({ ...filter, ppat_id, month, months: [month] }))}
 	/>
 {/if}

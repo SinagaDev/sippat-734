@@ -239,6 +239,7 @@ def _query_active_txs(
 def dashboard_summary(
     year: int = Query(2026),
     month: int | None = Query(None),
+    months: str | None = Query(None),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
@@ -247,7 +248,10 @@ def dashboard_summary(
     db: Session = Depends(get_db),
 ):
     eff_scope = _resolve_section_scope(user, section_id)
-    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec)
+    eff_months = _parse_int_csv(months, "months")
+    if not eff_months and month is not None:
+        eff_months = [month]
+    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, months=months)
 
     ppat_stmt = select(PPATMaster).where(PPATMaster.status != "INACTIVE")
     ppat_stmt = _filter_sections(ppat_stmt, eff_scope)
@@ -261,8 +265,8 @@ def dashboard_summary(
         ReportBatch.is_active_version.is_(True),
         ReportBatch.period_year == year,
     )
-    if month is not None:
-        reported_stmt = reported_stmt.where(ReportBatch.period_month == month)
+    if eff_months:
+        reported_stmt = reported_stmt.where(ReportBatch.period_month.in_(eff_months))
     if scoped_ids:
         reported_stmt = reported_stmt.where(ReportBatch.ppat_id.in_(scoped_ids))
         reported_count = len(set(db.scalars(reported_stmt).all()))
@@ -272,8 +276,9 @@ def dashboard_summary(
     unassigned_count = sum(1 for p in db.scalars(select(PPATMaster).where(PPATMaster.status == "UNASSIGNED")).all())
 
     prior_akta, prior_nilai, prior_setoran = None, None, None
-    if month:
-        prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
+    single_month = eff_months[0] if len(eff_months) == 1 else None
+    if single_month:
+        prev_year, prev_month = (year - 1, 12) if single_month == 1 else (year, single_month - 1)
         p_rows = _query_active_txs(db, user, prev_year, prev_month, section_id, ppat_id, jenis_transaksi_code, objek_kec)
         prior_akta = len(p_rows)
         prior_nilai = sum(float(r.nilai_pengalihan) for r in p_rows)
@@ -286,7 +291,13 @@ def dashboard_summary(
             labels.append("PPAT tanpa seksi")
         scope_label = ", ".join(labels) or "Seksi Pengawasan"
 
-    period_lbl = f"{month_label(month)} {year}" if month else f"Tahun {year}"
+    if not eff_months or len(eff_months) == 12:
+        period_lbl = f"YTD {year}"
+    elif len(eff_months) == 1:
+        period_lbl = f"{month_label(eff_months[0])} {year}"
+    else:
+        sm = sorted(eff_months)
+        period_lbl = f"{MONTH_SHORT_ID[sm[0] - 1]}–{MONTH_SHORT_ID[sm[-1] - 1]} {year}"
     below_njop = sum(1 for r in rows if r.flag_below_njop)
     missing_ntpn = sum(1 for r in rows if r.flag_missing_ntpn)
     tax_mismatch = sum(1 for r in rows if r.flag_tax_rate_mismatch)
@@ -363,6 +374,7 @@ def dashboard_trends(
 def dashboard_breakdown(
     year: int = Query(2026),
     month: int | None = Query(None),
+    months: str | None = Query(None),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
@@ -370,7 +382,7 @@ def dashboard_breakdown(
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
-    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec)
+    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, months=months)
     total_nilai = sum(float(r.nilai_pengalihan) for r in rows) or 1.0
 
     def _agg(key_fn, label_fn):
@@ -414,6 +426,7 @@ def dashboard_breakdown(
         ppat_id,
         jenis_transaksi_code,
         None,
+        months=months,
     )
     distinct_kec = sorted(k for k in db.scalars(kec_stmt).all() if k)
 

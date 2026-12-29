@@ -804,6 +804,7 @@ class AppService {
 
 	getDashboardSummary(filter: DashboardFilter): DashboardSummary {
 		const effSection = this.resolveEffectiveSectionFilter(filter.section_ids);
+		const effMonths = filter.months?.length ? filter.months : filter.month ? [filter.month] : [];
 		const rows = this.filterActiveTransactions(filter);
 		const scopedPpats = this.getScopedPpats(filter.section_ids).filter((p) => p.status !== 'INACTIVE' && (!filter.ppat_id || p.id === filter.ppat_id));
 
@@ -814,7 +815,7 @@ class AppService {
 						b.status === 'COMMITTED' &&
 						b.is_active_version &&
 						b.period_year === filter.year &&
-						(!filter.month || b.period_month === filter.month) &&
+						(!effMonths.length || effMonths.includes(b.period_month)) &&
 						scopedPpats.some((p) => p.id === b.ppat_id)
 				)
 				.map((b) => b.ppat_id)
@@ -823,11 +824,13 @@ class AppService {
 		let priorAkta: number | null = null;
 		let priorNilai: number | null = null;
 		let priorSetoran: number | null = null;
-		if (filter.month) {
+		const singleMonth = effMonths.length === 1 ? effMonths[0] : null;
+		if (singleMonth) {
 			const priorRows = this.filterActiveTransactions({
 				...filter,
-				year: filter.month === 1 ? filter.year - 1 : filter.year,
-				month: filter.month === 1 ? 12 : filter.month - 1
+				year: singleMonth === 1 ? filter.year - 1 : filter.year,
+				month: singleMonth === 1 ? 12 : singleMonth - 1,
+				months: undefined
 			});
 			priorAkta = priorRows.length;
 			priorNilai = priorRows.reduce((a, r) => a + r.nilai_pengalihan, 0);
@@ -848,12 +851,22 @@ class AppService {
 			this.db.sections.find((s) => s.id === id)?.name ?? 'Seksi Pengawasan'
 		).join(', ') || 'Seluruh Seksi KPP Pratama Batulicin';
 
+		const periodText =
+			!effMonths.length || effMonths.length === 12
+				? `YTD ${filter.year}`
+				: effMonths.length === 1
+					? periodLabel(effMonths[0], filter.year)
+					: (() => {
+							const sm = [...effMonths].sort((a, b) => a - b);
+							return `${MONTH_SHORT_ID[sm[0] - 1]}–${MONTH_SHORT_ID[sm[sm.length - 1] - 1]} ${filter.year}`;
+						})();
+
 		const missingPpatCount = Math.max(0, scopedPpats.length - reportedPpatIds.size);
 		let finding = `${totalAnomalies} akta memiliki indikasi anomali (${belowNjop} di bawah NJOP, ${missingNtpn} tanpa NTPN).`;
 		if (!scopedPpats.length) {
 			finding = 'Belum ada PPAT aktif pada seksi yang dipilih.';
 		} else if (missingPpatCount > 0) {
-			finding = `${missingPpatCount} dari ${scopedPpats.length} PPAT belum menyampaikan laporan ${periodLabel(filter.month, filter.year)}; ${totalAnomalies} akta perlu peninjauan pajak.`;
+			finding = `${missingPpatCount} dari ${scopedPpats.length} PPAT belum menyampaikan laporan ${periodText}; ${totalAnomalies} akta perlu peninjauan pajak.`;
 		} else if (totalAnomalies === 0) {
 			finding = `Seluruh ${scopedPpats.length} PPAT telah melapor dan tidak ditemukan indikasi anomali pada periode terpilih.`;
 		}
@@ -862,7 +875,7 @@ class AppService {
 
 		return {
 			scope_label: scopeLabel,
-			period_label: periodLabel(filter.month, filter.year),
+			period_label: periodText,
 			total_akta: rows.length,
 			total_nilai_pengalihan: totalNilai,
 			total_njop: totalNjop,
@@ -884,7 +897,7 @@ class AppService {
 	}
 
 	getMonthlyTrends(filter: DashboardFilter): MonthlyTrendPoint[] {
-		const yearRows = this.filterActiveTransactions({ ...filter, month: null });
+		const yearRows = this.filterActiveTransactions({ ...filter, month: null, months: undefined });
 		return MONTH_SHORT_ID.map((short, idx) => {
 			const m = idx + 1;
 			const mRows = yearRows.filter((r) => r.period_month === m);
@@ -1055,7 +1068,7 @@ class AppService {
 	async fetchMonthlyTrends(filter: DashboardFilter): Promise<MonthlyTrendPoint[]> {
 		if (!this.isLiveApi) return this.getMonthlyTrends(filter);
 		this.requireAuth(['PENGAWASAN', 'PKD']);
-		const params = this.buildDashboardQueryParams({ ...filter, month: null });
+		const params = this.buildDashboardQueryParams({ ...filter, month: null, months: undefined });
 		return this.apiJson<MonthlyTrendPoint[]>(`/dashboard/trends?${params.toString()}`);
 	}
 

@@ -1,17 +1,17 @@
 <script lang="ts">
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
+	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
 	import type { SectionKey } from '$lib/types';
 	import { readSections, detailUrl } from '$lib/dashboard';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
-	import { availableYears, formatBytes, formatDateTimeID, formatIDR, formatInt, monthLabel } from '$lib/format';
+	import { formatBytes, formatDateTimeID, formatIDR, formatInt, monthLabel } from '$lib/format';
 	import type { ReportBatch } from '$lib/types';
 
 	let search = $state('');
 	let sectionFilter = $state<SectionKey[]>(readSections(page.url.searchParams));
 	let exportYear = $state(new Date().getFullYear());
 	let feedback = $state('');
-	const yearOptions = $derived(availableYears(appService.db.batches, exportYear));
 
 	const batches = $derived(
 		appService.currentUser
@@ -52,11 +52,12 @@
 		<p class="title-sub">Unduh berkas Excel asli dan periksa checksum SHA-256.</p>
 	</div>
 	<div class="title-actions">
-		<select class="control-select num" bind:value={exportYear} aria-label="Tahun arsip dan ekspor">
-			{#each yearOptions as yr (yr)}
-				<option value={yr}>Tahun {yr}</option>
-			{/each}
-		</select>
+		<PeriodRangePicker
+			year={exportYear}
+			months={[]}
+			mode="year"
+			onchange={({ year }) => (exportYear = year)}
+		/>
 		<a href={detailUrl({ year: exportYear, month: null, section_ids: sectionFilter })} class="btn">Filter transaksi</a>
 		<button
 			type="button"
