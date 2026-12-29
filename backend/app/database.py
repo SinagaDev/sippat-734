@@ -14,7 +14,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from .config import BACKEND_ROOT, settings
 
 logger = logging.getLogger(__name__)
-DEFAULT_XAMPP_URL = "mysql+pymysql://root:@127.0.0.1:3306/sippat734?charset=utf8mb4"
+DEFAULT_XAMPP_URL = "mysql+pymysql://root:root@127.0.0.1:3306/sippat734?charset=utf8mb4"
 _DB_NAME_RE = re.compile(r"^[A-Za-z0-9_$-]+$")
 _MYSQL_STARTUP_WAIT_SECONDS = 25.0
 

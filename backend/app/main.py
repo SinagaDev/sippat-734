@@ -31,7 +31,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SIPPAT 734 API — KPP Pratama Batulicin",
-    version="1.1.0",
+    version="1.1.1",
     docs_url="/docs" if settings.APP_ENV != "production" else None,
     redoc_url=None,
     lifespan=lifespan,

@@ -33,7 +33,7 @@ def _ensure_frozen_env(root: Path) -> None:
                 f"APP_SECRET_KEY={os.urandom(32).hex()}",
                 "HOST=0.0.0.0",
                 "PORT=8000",
-                "DATABASE_URL=mysql+pymysql://root:@127.0.0.1:3306/sippat734?charset=utf8mb4",
+                "DATABASE_URL=mysql+pymysql://root:root@127.0.0.1:3306/sippat734?charset=utf8mb4",
                 "# Ganti user/password di atas setelah membuat user khusus (mis. sippat_app) di phpMyAdmin.",
                 "# Jika XAMPP terpasang di drive selain C:, isi: XAMPP_DIR=D:\\xampp",
                 "# DATABASE_URL=sqlite:///./data/sippat734.db",
