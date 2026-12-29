@@ -9,6 +9,7 @@
 	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
 		formatCompactIDR,
+		formatDateID,
 		formatDateTimeID,
 		formatDelta,
 		formatIDR,
@@ -725,7 +726,7 @@
 							<tr>
 								<td>
 									<span class="mono-id" style="font-weight: 500;">{row.no_akta}</span>
-									<span class="cell-sub num">{row.tgl_akta}</span>
+									<span class="cell-sub num">{formatDateID(row.tgl_akta)}</span>
 								</td>
 								<td>
 									<span>{row.ppat_nama}</span>

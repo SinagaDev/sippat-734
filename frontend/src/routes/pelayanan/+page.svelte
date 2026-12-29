@@ -2,6 +2,7 @@
 	import { appService } from '$lib/api/store.svelte';
 	import {
 		formatBytes,
+		formatDateID,
 		formatDateTimeID,
 		formatIDR,
 		formatInt,
@@ -545,7 +546,7 @@
 								<td class="num-col">{row.row_no}</td>
 								<td>
 									<span class="mono-id">{row.no_akta}</span>
-									<span class="cell-sub">{row.tgl_akta}</span>
+									<span class="cell-sub num">{formatDateID(row.tgl_akta)}</span>
 								</td>
 								<td>{row.jenis_transaksi}</td>
 								<td>

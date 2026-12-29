@@ -310,14 +310,14 @@
 					title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
 				>
 					{#if sidebarCollapsed}
-						<!-- Material Symbols: left_panel_open -->
+						<!-- Material Symbols: menu -->
 						<svg class="mat-icon" viewBox="0 -960 960 960" aria-hidden="true">
-							<path d="M500-320v-320l160 160-160 160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"/>
+							<path d="M120-240v-80h720v80H120Zm0-200v-80h720v80H120Zm0-200v-80h720v80H120Z"/>
 						</svg>
 					{:else}
-						<!-- Material Symbols: left_panel_close -->
+						<!-- Material Symbols: menu_open -->
 						<svg class="mat-icon" viewBox="0 -960 960 960" aria-hidden="true">
-							<path d="M660-320v-320L500-480l160 160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"/>
+							<path d="M120-240v-80h520v80H120Zm664-40L584-480l200-200 56 56-144 144 144 144-56 56ZM120-440v-80h400v80H120Zm0-200v-80h520v80H120Z"/>
 						</svg>
 					{/if}
 				</button>

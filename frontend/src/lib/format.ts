@@ -179,8 +179,20 @@ const witaFormatter = new Intl.DateTimeFormat('en-GB', {
 	day: '2-digit',
 	hour: '2-digit',
 	minute: '2-digit',
+	second: '2-digit',
 	hour12: false
 });
+
+export function formatDateID(raw: string | null | undefined): string {
+	if (!raw) return '—';
+	const text = raw.trim();
+	const m = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+	if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+	const d = new Date(text);
+	if (Number.isNaN(d.getTime())) return raw;
+	const parts = Object.fromEntries(witaFormatter.formatToParts(d).map((p) => [p.type, p.value]));
+	return `${parts.day}-${parts.month}-${parts.year}`;
+}
 
 export function formatDateTimeID(iso: string | null | undefined): string {
 	if (!iso) return '—';
@@ -190,7 +202,7 @@ export function formatDateTimeID(iso: string | null | undefined): string {
 	const d = new Date(normalized);
 	if (Number.isNaN(d.getTime())) return iso;
 	const parts = Object.fromEntries(witaFormatter.formatToParts(d).map((p) => [p.type, p.value]));
-	return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} WITA`;
+	return `${parts.day}-${parts.month}-${parts.year} ${parts.hour}:${parts.minute}:${parts.second} WITA`;
 }
 
 export function colIndexToLetter(colIdx: number): string {

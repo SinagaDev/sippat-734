@@ -29,6 +29,7 @@
 	import {
 		formatArea,
 		formatCompactIDR,
+		formatDateID,
 		formatIDR,
 		formatInt,
 		formatPct,
@@ -75,20 +76,7 @@
 	let filterAnomalies = $state<AnomalyFilterType[]>(
 		readStrList<AnomalyFilterType>(page.url.searchParams, 'anomaly')
 	);
-	let dateFrom = $state(page.url.searchParams.get('date_from') ?? '');
-	let dateTo = $state(page.url.searchParams.get('date_to') ?? '');
-	let minNilaiText = $state(page.url.searchParams.get('min_nilai') ?? '');
-	let maxNilaiText = $state(page.url.searchParams.get('max_nilai') ?? '');
 	let searchQuery = $state(page.url.searchParams.get('q') ?? '');
-
-	let showAdvancedFilters = $state(
-		Boolean(
-			page.url.searchParams.get('date_from') ||
-				page.url.searchParams.get('date_to') ||
-				page.url.searchParams.get('min_nilai') ||
-				page.url.searchParams.get('max_nilai')
-		)
-	);
 	let groupBy = $state<GroupByKey>(
 		(['ppat', 'month', 'kec', 'jenis', 'status', 'section'].includes(
 			page.url.searchParams.get('group') ?? ''
@@ -104,13 +92,6 @@
 	let selectedTx = $state<PPATTransaction | null>(null);
 	let exportMsg = $state('');
 	let kecList = $state<string[]>([]);
-
-	const minNilai = $derived(
-		minNilaiText.trim() !== '' && Number.isFinite(Number(minNilaiText)) ? Number(minNilaiText) : null
-	);
-	const maxNilai = $derived(
-		maxNilaiText.trim() !== '' && Number.isFinite(Number(maxNilaiText)) ? Number(maxNilaiText) : null
-	);
 
 	onMount(() => {
 		if (typeof localStorage !== 'undefined') {
@@ -154,10 +135,6 @@
 		jenis_codes: filterJenisList.length ? filterJenisList : undefined,
 		objek_kecs: filterKecs.length ? filterKecs : undefined,
 		anomaly_types: filterAnomalies.length ? filterAnomalies : undefined,
-		date_from: dateFrom || null,
-		date_to: dateTo || null,
-		min_nilai: minNilai,
-		max_nilai: maxNilai,
 		search: searchQuery
 	});
 
@@ -171,10 +148,6 @@
 		if (filterJenisList.length) params.set('jenis', filterJenisList.join(','));
 		if (filterKecs.length) params.set('kec', filterKecs.join(','));
 		if (filterAnomalies.length) params.set('anomaly', filterAnomalies.join(','));
-		if (dateFrom) params.set('date_from', dateFrom);
-		if (dateTo) params.set('date_to', dateTo);
-		if (minNilai !== null) params.set('min_nilai', String(minNilai));
-		if (maxNilai !== null) params.set('max_nilai', String(maxNilai));
 		if (searchQuery.trim()) params.set('q', searchQuery.trim());
 		if (groupBy !== 'none') params.set('group', groupBy);
 
@@ -553,11 +526,7 @@
 				filterPpats.length ||
 				filterJenisList.length ||
 				filterKecs.length ||
-				filterAnomalies.length ||
-				dateFrom ||
-				dateTo ||
-				minNilai !== null ||
-				maxNilai !== null
+				filterAnomalies.length
 		)
 	);
 
@@ -570,10 +539,6 @@
 		filterJenisList = [];
 		filterKecs = [];
 		filterAnomalies = [];
-		dateFrom = '';
-		dateTo = '';
-		minNilaiText = '';
-		maxNilaiText = '';
 		selectedTxIds = new Set();
 	}
 
@@ -619,26 +584,6 @@
 				id: `a-${a}`,
 				label: ANOMALY_LABEL_MAP.get(a) ?? a,
 				remove: () => (filterAnomalies = filterAnomalies.filter((x) => x !== a))
-			});
-		}
-		if (dateFrom || dateTo) {
-			chips.push({
-				id: 'date',
-				label: `Tgl: ${dateFrom || '…'} s.d. ${dateTo || '…'}`,
-				remove: () => {
-					dateFrom = '';
-					dateTo = '';
-				}
-			});
-		}
-		if (minNilai !== null || maxNilai !== null) {
-			chips.push({
-				id: 'nilai',
-				label: `Nilai: ${minNilai !== null ? formatCompactIDR(minNilai) : '0'} – ${maxNilai !== null ? formatCompactIDR(maxNilai) : '∞'}`,
-				remove: () => {
-					minNilaiText = '';
-					maxNilaiText = '';
-				}
 			});
 		}
 		return chips;
@@ -748,42 +693,12 @@
 		onchange={(vals) => (filterAnomalies = vals)}
 	/>
 
-	<button
-		type="button"
-		class="btn"
-		aria-expanded={showAdvancedFilters}
-		onclick={() => (showAdvancedFilters = !showAdvancedFilters)}
-	>
-		Rentang {dateFrom || dateTo || minNilai !== null || maxNilai !== null ? '•' : ''}
-	</button>
-
 	{#if hasAnyFilter}
 		<button type="button" class="btn-link" onclick={resetAllFilters}>
 			Reset
 		</button>
 	{/if}
 </div>
-
-{#if showAdvancedFilters}
-	<div class="panel range-panel">
-		<label class="range-field">
-			<span>Tanggal akta dari</span>
-			<input type="date" class="control-input num" bind:value={dateFrom} />
-		</label>
-		<label class="range-field">
-			<span>sampai</span>
-			<input type="date" class="control-input num" bind:value={dateTo} />
-		</label>
-		<label class="range-field">
-			<span>Nilai pengalihan min (Rp)</span>
-			<input type="number" min="0" step="1000000" class="control-input num" placeholder="0" bind:value={minNilaiText} />
-		</label>
-		<label class="range-field">
-			<span>maks (Rp)</span>
-			<input type="number" min="0" step="1000000" class="control-input num" placeholder="Tanpa batas" bind:value={maxNilaiText} />
-		</label>
-	</div>
-{/if}
 
 {#if activeChips.length > 0}
 	<div class="filter-chips" aria-label="Filter aktif">
@@ -942,7 +857,7 @@
 								/>
 							</td>
 							<td>
-								<span class="num" style="font-weight: 500;">{row.tgl_akta}</span>
+								<span class="num" style="font-weight: 500;">{formatDateID(row.tgl_akta)}</span>
 								<span class="cell-sub mono-id">{row.no_akta}</span>
 							</td>
 							<td>
@@ -1182,7 +1097,7 @@
 						</div>
 						<div style="display: flex; justify-content: space-between;">
 							<span style="color: var(--muted);">Tanggal Akta (7)</span>
-							<span class="num">{selectedTx.tgl_akta}</span>
+							<span class="num">{formatDateID(selectedTx.tgl_akta)}</span>
 						</div>
 						<div style="display: flex; justify-content: space-between;">
 							<span style="color: var(--muted);">NJOP Tanah + Bangunan (25–26)</span>
@@ -1198,7 +1113,7 @@
 						</div>
 						<div style="display: flex; justify-content: space-between;">
 							<span style="color: var(--muted);">NTPN & Tgl Setor (28–29)</span>
-							<span class="mono-id">{selectedTx.ntpn ?? '—'} ({selectedTx.tgl_penyetoran ?? '—'})</span>
+							<span class="mono-id">{selectedTx.ntpn ?? '—'} ({formatDateID(selectedTx.tgl_penyetoran)})</span>
 						</div>
 						<div style="display: flex; justify-content: space-between;">
 							<span style="color: var(--muted);">Jumlah Setoran (30)</span>
@@ -1246,21 +1161,6 @@
 		gap: 10px;
 		flex-wrap: wrap;
 		margin-bottom: 12px;
-	}
-	.range-panel {
-		flex-direction: row;
-		flex-wrap: wrap;
-		align-items: end;
-		gap: 12px;
-		padding: 12px 16px;
-		margin-bottom: var(--gap);
-	}
-	.range-field {
-		display: grid;
-		gap: 4px;
-		font-size: 12px;
-		color: var(--muted);
-		flex: 1 1 160px;
 	}
 	.group-bar {
 		position: sticky;

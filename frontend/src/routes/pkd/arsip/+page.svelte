@@ -5,20 +5,34 @@
 	import { readSections, detailUrl } from '$lib/dashboard';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
-	import { formatBytes, formatDateTimeID, formatIDR, formatInt, monthLabel } from '$lib/format';
+	import { formatBytes, formatDateTimeID, formatIDR, formatInt, MONTH_SHORT_ID, monthLabel } from '$lib/format';
 	import type { ReportBatch } from '$lib/types';
 
 	let search = $state('');
 	let sectionFilter = $state<SectionKey[]>(readSections(page.url.searchParams));
 	let exportYear = $state(new Date().getFullYear());
+	let exportMonths = $state<number[]>([]);
 	let feedback = $state('');
+
+	const periodText = $derived.by(() => {
+		if (!exportMonths.length || exportMonths.length === 12) return `YTD ${exportYear}`;
+		if (exportMonths.length === 1) return `${monthLabel(exportMonths[0], true)} ${exportYear}`;
+		const sm = [...exportMonths].sort((a, b) => a - b);
+		return `${MONTH_SHORT_ID[sm[0] - 1]}–${MONTH_SHORT_ID[sm[sm.length - 1] - 1]} ${exportYear}`;
+	});
 
 	const batches = $derived(
 		appService.currentUser
-			? appService.listAllBatchesForPkd({
-					sectionFilter,
-					search
-				})
+			? appService
+					.listAllBatchesForPkd({
+						sectionFilter,
+						search
+					})
+					.filter(
+						(b) =>
+							b.period_year === exportYear &&
+							(!exportMonths.length || exportMonths.includes(b.period_month))
+					)
 			: []
 	);
 
@@ -54,18 +68,39 @@
 	<div class="title-actions">
 		<PeriodRangePicker
 			year={exportYear}
-			months={[]}
-			mode="year"
-			onchange={({ year }) => (exportYear = year)}
+			months={exportMonths}
+			align="right"
+			onchange={({ year, months }) => {
+				exportYear = year;
+				exportMonths = months;
+			}}
 		/>
-		<a href={detailUrl({ year: exportYear, month: null, section_ids: sectionFilter })} class="btn">Filter transaksi</a>
+		<a
+			href={detailUrl({
+				year: exportYear,
+				month: exportMonths.length === 1 ? exportMonths[0] : null,
+				months: exportMonths.length ? exportMonths : undefined,
+				section_ids: sectionFilter
+			})}
+			class="btn"
+		>
+			Filter transaksi
+		</a>
 		<button
 			type="button"
 			class="btn btn-primary"
 			onclick={async () => {
 				try {
-					const n = await appService.exportScopedTransactions({ year: exportYear, month: null, section_ids: sectionFilter }, 'xlsx');
-					feedback = `Download selesai: ${formatInt(n)} baris transaksi tahun ${exportYear} (.xlsx).`;
+					const n = await appService.exportScopedTransactions(
+						{
+							year: exportYear,
+							month: exportMonths.length === 1 ? exportMonths[0] : null,
+							months: exportMonths.length ? exportMonths : undefined,
+							section_ids: sectionFilter
+						},
+						'xlsx'
+					);
+					feedback = `Download selesai: ${formatInt(n)} baris transaksi ${periodText} (.xlsx).`;
 					setTimeout(() => (feedback = ''), 4500);
 				} catch (err) {
 					feedback = '';
@@ -73,7 +108,7 @@
 				}
 			}}
 		>
-			Ekspor Excel {exportYear}
+			Ekspor Excel ({periodText})
 		</button>
 	</div>
 </div>

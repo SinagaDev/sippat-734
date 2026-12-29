@@ -5,12 +5,14 @@
 		year,
 		months,
 		mode = 'range',
+		align = 'left',
 		onchange
 	}: {
 		year: number;
 		/** Empty array = full year (YTD). Sorted 1..12. */
 		months: number[];
 		mode?: 'range' | 'year';
+		align?: 'left' | 'right';
 		onchange: (next: { year: number; months: number[] }) => void;
 	} = $props();
 
@@ -146,7 +148,7 @@
 	</button>
 
 	{#if open}
-		<div class="month-picker" role="dialog" aria-label="Pilih rentang bulan dan tahun">
+		<div class={align === 'right' ? 'month-picker align-right' : 'month-picker'} role="dialog" aria-label="Pilih rentang bulan dan tahun">
 			<div class="month-picker-head">
 				<div class="head-meta">
 					<span class="section-kicker">{mode === 'year' ? 'Pilih tahun' : 'Pilih rentang periode'}</span>
@@ -236,6 +238,10 @@
 		border: 1px solid var(--border);
 		border-radius: 12px;
 		box-shadow: 0 12px 32px rgba(6, 31, 73, 0.16);
+	}
+	.month-picker.align-right {
+		left: auto;
+		right: 0;
 	}
 	.month-picker-head {
 		display: flex;
