@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 
 from sqlalchemy import (
     BigInteger,
@@ -7,16 +8,39 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    JSON,
     Numeric,
     SmallInteger,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
+
+
+class JSONText(TypeDecorator):
+    """Store JSON as LONGTEXT on MySQL/MariaDB (and Text on SQLite) for MariaDB < 10.2 compatibility."""
+
+    impl = Text
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name in ("mysql", "mariadb"):
+            return dialect.type_descriptor(LONGTEXT())
+        return dialect.type_descriptor(Text())
+
+    def process_bind_param(self, value, _dialect):
+        if value is None:
+            return None
+        return json.dumps(value, ensure_ascii=False)
+
+    def process_result_value(self, value, _dialect):
+        if value is None or isinstance(value, (list, dict)):
+            return value
+        return json.loads(value)
 
 
 def utcnow() -> datetime:
@@ -102,8 +126,8 @@ class MappingTemplate(Base):
     data_start_row: Mapped[int] = mapped_column(Integer, default=8, nullable=False)
     pph_rate_pct: Mapped[float] = mapped_column(Numeric(6, 3), default=2.5, nullable=False)
     pph_tolerance_pct: Mapped[float] = mapped_column(Numeric(6, 3), default=0.05, nullable=False)
-    ntpn_exempt_codes_json: Mapped[list] = mapped_column(JSON, default=lambda: ["APHT", "WARIS"], nullable=False)
-    column_map_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    ntpn_exempt_codes_json: Mapped[list] = mapped_column(JSONText, default=lambda: ["APHT", "WARIS"], nullable=False)
+    column_map_json: Mapped[dict] = mapped_column(JSONText, default=dict, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
@@ -140,9 +164,9 @@ class ReportBatch(Base):
     mapping_mode: Mapped[str] = mapped_column(String(24), default="EXACT_TEMPLATE", nullable=False)
     sheet_name: Mapped[str] = mapped_column(String(80), default="Format", nullable=False)
     data_start_row: Mapped[int] = mapped_column(Integer, default=8, nullable=False)
-    mapping_snapshot_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
-    available_columns_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
-    issues_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    mapping_snapshot_json: Mapped[list] = mapped_column(JSONText, default=list, nullable=False)
+    available_columns_json: Mapped[list] = mapped_column(JSONText, default=list, nullable=False)
+    issues_json: Mapped[list] = mapped_column(JSONText, default=list, nullable=False)
 
     raw_nama_notaris: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     raw_nik_notaris: Mapped[str] = mapped_column(String(30), default="", nullable=False)

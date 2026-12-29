@@ -625,11 +625,12 @@ def test_should_fix_ppat_unassign_jan_mom_ip_formula_and_mysql_ddl(client: TestC
     from sqlalchemy.schema import CreateIndex, CreateTable
     from app.database import Base
 
-    # 1. Every table & index compiles cleanly under MySQL/MariaDB dialect
+    # 1. Every table & index compiles cleanly under MySQL/MariaDB dialect (no JSON keyword for MariaDB < 10.2)
     dialect = mysql.dialect()
     for table in Base.metadata.sorted_tables:
         ddl = str(CreateTable(table).compile(dialect=dialect))
         assert "CREATE TABLE" in ddl
+        assert " JSON" not in ddl, f"Table {table.name} still uses JSON type incompatible with MariaDB < 10.2: {ddl}"
         for idx in table.indexes:
             assert "CREATE " in str(CreateIndex(idx).compile(dialect=dialect))
 
