@@ -9,9 +9,23 @@
 
 	let { children } = $props();
 	let mobileMenuOpen = $state(false);
+	let sidebarCollapsed = $state(false);
 	let searchText = $state('');
 	let openMenuButton = $state<HTMLButtonElement>();
 	let closeMenuButton = $state<HTMLButtonElement>();
+
+	$effect(() => {
+		if (typeof localStorage !== 'undefined') {
+			sidebarCollapsed = localStorage.getItem('sippat734_sidebar_collapsed') === '1';
+		}
+	});
+
+	function toggleSidebarCollapse() {
+		sidebarCollapsed = !sidebarCollapsed;
+		if (typeof localStorage !== 'undefined') {
+			localStorage.setItem('sippat734_sidebar_collapsed', sidebarCollapsed ? '1' : '0');
+		}
+	}
 
 	async function toggleMenu(open: boolean) {
 		mobileMenuOpen = open;
@@ -91,7 +105,7 @@
 {#if pathname === '/login'}
 	{@render children()}
 {:else if user}
-	<div class="frame-shell">
+	<div class={sidebarCollapsed ? 'frame-shell sidebar-collapsed' : 'frame-shell'}>
 		<aside id="main-menu" class={mobileMenuOpen ? 'frame-sidebar open' : 'frame-sidebar'} aria-label="Navigasi utama">
 			<div class="frame-brand">
 				<Brand />
@@ -286,6 +300,24 @@
 					aria-label="Buka menu navigasi"
 				>
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+				</button>
+				<button
+					type="button"
+					class="desktop-only sidebar-toggle-btn"
+					onclick={toggleSidebarCollapse}
+					aria-expanded={!sidebarCollapsed}
+					aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+					title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<rect x="3" y="4" width="18" height="16" rx="2" />
+						<path d="M9 4v16" />
+						{#if sidebarCollapsed}
+							<path d="m13 9 3 3-3 3" />
+						{:else}
+							<path d="m15 9-3 3 3 3" />
+						{/if}
+					</svg>
 				</button>
 				<span class="mobile-title">SIPPAT 734</span>
 

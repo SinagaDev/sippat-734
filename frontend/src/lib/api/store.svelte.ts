@@ -750,24 +750,49 @@ class AppService {
 	private filterActiveTransactions(filter: DashboardFilter): PPATTransaction[] {
 		const effSection = this.resolveEffectiveSectionFilter(filter.section_ids);
 		const q = (filter.search ?? '').trim().toLowerCase();
+		const effMonths = filter.months?.length ? filter.months : filter.month ? [filter.month] : [];
+		const effPpats = filter.ppat_ids?.length ? filter.ppat_ids : filter.ppat_id ? [filter.ppat_id] : [];
+		const effJenis = filter.jenis_codes?.length
+			? filter.jenis_codes
+			: filter.jenis_transaksi_code
+				? [filter.jenis_transaksi_code]
+				: [];
+		const effKecs = filter.objek_kecs?.length ? filter.objek_kecs : filter.objek_kec ? [filter.objek_kec] : [];
+		const effAnoms = filter.anomaly_types?.length
+			? filter.anomaly_types
+			: filter.anomaly_type
+				? [filter.anomaly_type]
+				: [];
 
 		return this.db.transactions.filter((t) => {
 			if (!t.is_active_version) return false;
 			if (t.period_year !== filter.year) return false;
-			if (filter.month && t.period_month !== filter.month) return false;
+			if (effMonths.length && !effMonths.includes(t.period_month)) return false;
 
 			if (effSection.length && !effSection.includes(t.section_id ?? 'UNASSIGNED')) return false;
 
-			if (filter.ppat_id && t.ppat_id !== filter.ppat_id) return false;
-			if (filter.jenis_transaksi_code && t.jenis_transaksi_code !== filter.jenis_transaksi_code) return false;
-			if (filter.objek_kec && t.objek_kec !== filter.objek_kec) return false;
+			if (effPpats.length && !effPpats.includes(t.ppat_id)) return false;
+			if (effJenis.length && !effJenis.includes(t.jenis_transaksi_code)) return false;
+			if (effKecs.length && (!t.objek_kec || !effKecs.includes(t.objek_kec))) return false;
 
-			if (filter.anomaly_type === 'ALL_ANOMALY' && !t.has_anomaly) return false;
-			if (filter.anomaly_type === 'BELOW_NJOP' && !t.flag_below_njop) return false;
-			if (filter.anomaly_type === 'MISSING_NTPN' && !t.flag_missing_ntpn) return false;
-			if (filter.anomaly_type === 'TAX_MISMATCH' && !t.flag_tax_rate_mismatch) return false;
-			if (filter.anomaly_type === 'OUT_OF_PERIOD' && !t.flag_out_of_period) return false;
-			if (filter.anomaly_type === 'CLEAN' && t.has_anomaly) return false;
+			if (effAnoms.length) {
+				const matched = effAnoms.some((a) => {
+					if (a === 'ALL_ANOMALY') return t.has_anomaly;
+					if (a === 'BELOW_NJOP') return t.flag_below_njop;
+					if (a === 'MISSING_NTPN') return t.flag_missing_ntpn;
+					if (a === 'TAX_MISMATCH') return t.flag_tax_rate_mismatch;
+					if (a === 'OUT_OF_PERIOD') return t.flag_out_of_period;
+					if (a === 'CLEAN') return !t.has_anomaly;
+					return false;
+				});
+				if (!matched) return false;
+			}
+
+			if (filter.date_from && t.tgl_akta < filter.date_from) return false;
+			if (filter.date_to && t.tgl_akta > filter.date_to) return false;
+			if (filter.min_nilai !== null && filter.min_nilai !== undefined && t.nilai_pengalihan < filter.min_nilai) return false;
+			if (filter.max_nilai !== null && filter.max_nilai !== undefined && t.nilai_pengalihan > filter.max_nilai) return false;
+			if (filter.tx_ids?.length && !filter.tx_ids.includes(t.id)) return false;
 
 			if (q) {
 				const hay = `${t.no_akta} ${t.ppat_nama} ${t.ppat_nik} ${t.penjual_nama} ${t.pembeli_nama} ${t.nop ?? ''} ${t.ntpn ?? ''} ${t.objek_kec ?? ''}`.toLowerCase();
@@ -1000,12 +1025,22 @@ class AppService {
 
 	private buildDashboardQueryParams(filter: DashboardFilter): URLSearchParams {
 		const params = new URLSearchParams({ year: String(filter.year) });
-		if (filter.month) params.set('month', String(filter.month));
+		if (filter.months?.length) params.set('months', filter.months.join(','));
+		else if (filter.month) params.set('month', String(filter.month));
 		if (filter.section_ids?.length) params.set('section_id', filter.section_ids.join(','));
-		if (filter.ppat_id) params.set('ppat_id', String(filter.ppat_id));
-		if (filter.jenis_transaksi_code) params.set('jenis_transaksi_code', filter.jenis_transaksi_code);
-		if (filter.objek_kec) params.set('objek_kec', filter.objek_kec);
-		if (filter.anomaly_type) params.set('anomaly_type', filter.anomaly_type);
+		if (filter.ppat_ids?.length) params.set('ppat_ids', filter.ppat_ids.join(','));
+		else if (filter.ppat_id) params.set('ppat_id', String(filter.ppat_id));
+		if (filter.jenis_codes?.length) params.set('jenis_codes', filter.jenis_codes.join(','));
+		else if (filter.jenis_transaksi_code) params.set('jenis_transaksi_code', filter.jenis_transaksi_code);
+		if (filter.objek_kecs?.length) params.set('objek_kecs', filter.objek_kecs.join(','));
+		else if (filter.objek_kec) params.set('objek_kec', filter.objek_kec);
+		if (filter.anomaly_types?.length) params.set('anomaly_types', filter.anomaly_types.join(','));
+		else if (filter.anomaly_type) params.set('anomaly_type', filter.anomaly_type);
+		if (filter.date_from) params.set('date_from', filter.date_from);
+		if (filter.date_to) params.set('date_to', filter.date_to);
+		if (filter.min_nilai !== null && filter.min_nilai !== undefined) params.set('min_nilai', String(filter.min_nilai));
+		if (filter.max_nilai !== null && filter.max_nilai !== undefined) params.set('max_nilai', String(filter.max_nilai));
+		if (filter.tx_ids?.length) params.set('tx_ids', filter.tx_ids.join(','));
 		if (filter.search?.trim()) params.set('search', filter.search.trim());
 		return params;
 	}
@@ -1076,7 +1111,7 @@ class AppService {
 		this.requireAuth(['PENGAWASAN', 'PKD']);
 		const params = this.buildDashboardQueryParams(filter);
 		params.set('page', String(opts.page));
-		params.set('page_size', String(Math.min(200, Math.max(1, opts.pageSize))));
+		params.set('page_size', String(Math.min(5000, Math.max(1, opts.pageSize))));
 		if (opts.sortBy) params.set('sort_by', opts.sortBy);
 		if (opts.sortDir) params.set('sort_dir', opts.sortDir);
 		return this.apiJson<TransactionListResponse>(`/transactions?${params.toString()}`);

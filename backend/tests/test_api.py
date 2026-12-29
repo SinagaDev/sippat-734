@@ -866,3 +866,61 @@ def test_must_fix_strict_nik_integrity_409_and_login_rate_limit(client: TestClie
         assert "Retry-After" in blocked.headers
     finally:
         auth_mod.reset_login_rate_limiter()
+
+
+def test_v120_multiselect_range_filters_and_tx_ids_export(client: TestClient):
+    _login(client, "pkd")
+    base = client.get("/api/v1/transactions", params={"year": 2026, "page_size": 5000})
+    assert base.status_code == 200
+    all_items = base.json()["items"]
+    assert len(all_items) >= 3
+
+    # Multi-select months
+    months_present = sorted({it["period_month"] for it in all_items})
+    m_res = client.get(
+        "/api/v1/transactions",
+        params={"year": 2026, "months": ",".join(str(m) for m in months_present[:2]), "page_size": 50},
+    )
+    assert m_res.status_code == 200
+    assert m_res.json()["total"] > 0
+    assert all(it["period_month"] in months_present[:2] for it in m_res.json()["items"])
+
+    # Invalid CSV int rejected cleanly with 400
+    assert client.get("/api/v1/transactions", params={"year": 2026, "months": "abc"}).status_code == 400
+
+    # Multi-select jenis_codes
+    jenis_present = sorted({it["jenis_transaksi_code"] for it in all_items})
+    j_res = client.get(
+        "/api/v1/transactions",
+        params={"year": 2026, "jenis_codes": ",".join(jenis_present[:2]), "page_size": 50},
+    )
+    assert j_res.status_code == 200
+    assert all(it["jenis_transaksi_code"] in jenis_present[:2] for it in j_res.json()["items"])
+
+    # Range filter min_nilai / max_nilai
+    mid_val = sorted(it["nilai_pengalihan"] for it in all_items)[len(all_items) // 2]
+    r_res = client.get(
+        "/api/v1/transactions",
+        params={"year": 2026, "min_nilai": mid_val, "max_nilai": mid_val + 1, "page_size": 50},
+    )
+    assert r_res.status_code == 200
+    assert all(mid_val <= it["nilai_pengalihan"] <= mid_val + 1 for it in r_res.json()["items"])
+
+    # Selected-row export via tx_ids
+    picked = [all_items[0]["id"], all_items[1]["id"]]
+    exp = client.get(
+        "/api/v1/transactions/export",
+        params={"format": "csv", "year": 2026, "tx_ids": ",".join(str(i) for i in picked)},
+    )
+    assert exp.status_code == 200
+    assert exp.headers["x-export-count"] == "2"
+
+    # Timestamps serialized with WITA (+08:00) offset
+    from datetime import datetime
+    from app.serializers import _iso
+
+    assert _iso(datetime(2026, 12, 29, 8, 15)) == "2026-12-29T16:15:00+08:00"
+    summary = client.get("/api/v1/dashboard/summary", params={"year": 2026})
+    assert summary.status_code == 200
+    if summary.json()["last_updated_at"]:
+        assert summary.json()["last_updated_at"].endswith("+08:00")

@@ -14,6 +14,7 @@
 		formatIDR,
 		formatInt,
 		formatPct,
+		latestReportedMonth,
 		MONTH_NAMES_ID
 	} from '$lib/format';
 	import { onMount } from 'svelte';
@@ -29,7 +30,16 @@
 
 	const defaultYear = new Date().getFullYear();
 	let selectedYear = $state(defaultYear);
-	let selectedMonth = $state<number | null>(11);
+	let selectedMonth = $state<number | null>(
+		latestReportedMonth(appService.db.batches, defaultYear)
+	);
+	let defaultMonthApplied = $state(appService.db.batches.length > 0);
+	$effect(() => {
+		if (!defaultMonthApplied && appService.db.batches.length > 0) {
+			selectedMonth = latestReportedMonth(appService.db.batches, selectedYear);
+			defaultMonthApplied = true;
+		}
+	});
 	const yearOptions = $derived(availableYears(appService.db.batches, selectedYear));
 	let selectedPpatId = $state<number | null>(null);
 	let selectedJenis = $state<JenisTransaksiCode | null>(null);
@@ -418,13 +428,13 @@
 			{/each}
 		</select>
 
-		{#if selectedPpatId || selectedKec || selectedJenis || selectedMonth !== 11 || selectedYear !== defaultYear}
+		{#if selectedPpatId || selectedKec || selectedJenis || selectedYear !== defaultYear}
 			<button
 				type="button"
 				class="btn-link"
 				onclick={() => {
 					selectedYear = defaultYear;
-					selectedMonth = 11;
+					selectedMonth = latestReportedMonth(appService.db.batches, defaultYear);
 					selectedPpatId = null;
 					selectedKec = null;
 					selectedJenis = null;

@@ -1,6 +1,6 @@
 """ORM -> Pydantic-compatible dict serializers."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -18,8 +18,15 @@ from .models import (
 )
 
 
+WITA = timezone(timedelta(hours=8))
+
+
 def _iso(dt: datetime | None) -> str | None:
-    return dt.isoformat() if dt else None
+    if not dt:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(WITA).isoformat()
 
 
 def serialize_section(sec: Section) -> dict[str, Any]:

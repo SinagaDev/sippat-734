@@ -243,14 +243,32 @@ export interface AuditLogEntry {
 
 export type SectionKey = number | 'UNASSIGNED';
 
+export interface MultiSelectOption<T extends string | number> {
+	value: T;
+	label: string;
+	sublabel?: string;
+}
+
+export type AnomalyFilterType = 'ALL_ANOMALY' | 'BELOW_NJOP' | 'MISSING_NTPN' | 'TAX_MISMATCH' | 'OUT_OF_PERIOD' | 'CLEAN';
+
 export interface DashboardFilter {
 	year: number;
 	month: number | null; // null = full year
+	months?: number[];
 	section_ids?: SectionKey[];
 	ppat_id?: number | null;
+	ppat_ids?: number[];
 	jenis_transaksi_code?: JenisTransaksiCode | null;
+	jenis_codes?: JenisTransaksiCode[];
 	objek_kec?: string | null;
-	anomaly_type?: 'ALL_ANOMALY' | 'BELOW_NJOP' | 'MISSING_NTPN' | 'TAX_MISMATCH' | 'OUT_OF_PERIOD' | 'CLEAN' | null;
+	objek_kecs?: string[];
+	anomaly_type?: AnomalyFilterType | null;
+	anomaly_types?: AnomalyFilterType[];
+	date_from?: string | null;
+	date_to?: string | null;
+	min_nilai?: number | null;
+	max_nilai?: number | null;
+	tx_ids?: number[];
 	search?: string;
 }
 

@@ -22,11 +22,22 @@
 		formatIDR,
 		formatInt,
 		formatPct,
+		latestReportedMonth,
 		MONTH_NAMES_ID
 	} from '$lib/format';
 
-	let selectedYear = $state(new Date().getFullYear());
-	let selectedMonth = $state<number | null>(11);
+	const defaultYear = new Date().getFullYear();
+	let selectedYear = $state(defaultYear);
+	let selectedMonth = $state<number | null>(
+		latestReportedMonth(appService.db.batches, defaultYear)
+	);
+	let defaultMonthApplied = $state(appService.db.batches.length > 0);
+	$effect(() => {
+		if (!defaultMonthApplied && appService.db.batches.length > 0) {
+			selectedMonth = latestReportedMonth(appService.db.batches, selectedYear);
+			defaultMonthApplied = true;
+		}
+	});
 	let selectedSection = $state<SectionKey[]>([]);
 	let trendMetric = $state<'setoran' | 'nilai' | 'akta'>('setoran');
 	let sectionMetric = $state<'setoran' | 'nilai'>('setoran');

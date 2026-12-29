@@ -19,7 +19,7 @@ from ..excel_engine import (
 )
 from ..models import PPATMaster, PPATTransaction, ReportBatch, Section, User
 from ..security import get_client_ip, record_audit, require_roles
-from ..serializers import serialize_transaction
+from ..serializers import _iso, serialize_transaction
 
 router = APIRouter(tags=["analytics"])
 
@@ -51,6 +51,42 @@ def _filter_sections(stmt, scope: set[int | None]):
     return stmt.where(condition)
 
 
+def _parse_int_csv(raw: str | None, field: str) -> list[int]:
+    if not raw or not raw.strip():
+        return []
+    out: list[int] = []
+    for tok in raw.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if not (tok.isascii() and tok.isdigit() and len(tok) <= 10 and int(tok) > 0):
+            raise HTTPException(status_code=400, detail=f"Parameter {field} tidak valid.")
+        out.append(int(tok))
+    return out
+
+
+def _parse_str_csv(raw: str | None) -> list[str]:
+    if not raw or not raw.strip():
+        return []
+    return [tok.strip() for tok in raw.split(",") if tok.strip()]
+
+
+def _anomaly_clause(anomaly_type: str):
+    if anomaly_type == "ALL_ANOMALY":
+        return PPATTransaction.has_anomaly.is_(True)
+    if anomaly_type == "BELOW_NJOP":
+        return PPATTransaction.flag_below_njop.is_(True)
+    if anomaly_type == "MISSING_NTPN":
+        return PPATTransaction.flag_missing_ntpn.is_(True)
+    if anomaly_type == "TAX_MISMATCH":
+        return PPATTransaction.flag_tax_rate_mismatch.is_(True)
+    if anomaly_type == "OUT_OF_PERIOD":
+        return PPATTransaction.flag_out_of_period.is_(True)
+    if anomaly_type == "CLEAN":
+        return PPATTransaction.has_anomaly.is_(False)
+    return None
+
+
 def _build_active_tx_filter_stmt(
     stmt,
     db: Session,
@@ -63,37 +99,74 @@ def _build_active_tx_filter_stmt(
     objek_kec: str | None = None,
     anomaly_type: str | None = None,
     search: str | None = None,
+    months: str | None = None,
+    ppat_ids: str | None = None,
+    jenis_codes: str | None = None,
+    objek_kecs: str | None = None,
+    anomaly_types: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    min_nilai: float | None = None,
+    max_nilai: float | None = None,
+    tx_ids: str | None = None,
 ):
     eff_scope = _resolve_section_scope(user, section_param)
     stmt = stmt.where(
         PPATTransaction.is_active_version.is_(True),
         PPATTransaction.period_year == year,
     )
-    if month is not None:
-        stmt = stmt.where(PPATTransaction.period_month == month)
+
+    eff_months = _parse_int_csv(months, "months")
+    if not eff_months and month is not None:
+        eff_months = [month]
+    if eff_months:
+        stmt = stmt.where(PPATTransaction.period_month.in_(eff_months))
+
     stmt = _filter_sections(stmt, eff_scope)
-    if ppat_id is not None:
+
+    eff_ppat_ids = _parse_int_csv(ppat_ids, "ppat_ids")
+    if not eff_ppat_ids and ppat_id is not None:
+        eff_ppat_ids = [ppat_id]
+    if eff_ppat_ids:
         if user.role == "PENGAWASAN":
-            p = db.get(PPATMaster, ppat_id)
-            if not p or p.assigned_section_id != user.section_id:
+            found = list(db.scalars(select(PPATMaster).where(PPATMaster.id.in_(eff_ppat_ids))).all())
+            if len(found) != len(set(eff_ppat_ids)) or any(p.assigned_section_id != user.section_id for p in found):
                 raise HTTPException(status_code=403, detail="PPAT di luar naungan Seksi Pengawasan Anda.")
-        stmt = stmt.where(PPATTransaction.ppat_id == ppat_id)
-    if jenis_code:
-        stmt = stmt.where(PPATTransaction.jenis_transaksi_code == jenis_code)
-    if objek_kec:
-        stmt = stmt.where(PPATTransaction.objek_kec == objek_kec)
-    if anomaly_type == "ALL_ANOMALY":
-        stmt = stmt.where(PPATTransaction.has_anomaly.is_(True))
-    elif anomaly_type == "BELOW_NJOP":
-        stmt = stmt.where(PPATTransaction.flag_below_njop.is_(True))
-    elif anomaly_type == "MISSING_NTPN":
-        stmt = stmt.where(PPATTransaction.flag_missing_ntpn.is_(True))
-    elif anomaly_type == "TAX_MISMATCH":
-        stmt = stmt.where(PPATTransaction.flag_tax_rate_mismatch.is_(True))
-    elif anomaly_type == "OUT_OF_PERIOD":
-        stmt = stmt.where(PPATTransaction.flag_out_of_period.is_(True))
-    elif anomaly_type == "CLEAN":
-        stmt = stmt.where(PPATTransaction.has_anomaly.is_(False))
+        stmt = stmt.where(PPATTransaction.ppat_id.in_(eff_ppat_ids))
+
+    eff_jenis = _parse_str_csv(jenis_codes)
+    if not eff_jenis and jenis_code:
+        eff_jenis = [jenis_code]
+    if eff_jenis:
+        stmt = stmt.where(PPATTransaction.jenis_transaksi_code.in_(eff_jenis))
+
+    eff_kecs = _parse_str_csv(objek_kecs)
+    if not eff_kecs and objek_kec:
+        eff_kecs = [objek_kec]
+    if eff_kecs:
+        stmt = stmt.where(PPATTransaction.objek_kec.in_(eff_kecs))
+
+    eff_anoms = _parse_str_csv(anomaly_types)
+    if not eff_anoms and anomaly_type:
+        eff_anoms = [anomaly_type]
+    if eff_anoms:
+        clauses = [c for c in (_anomaly_clause(a) for a in eff_anoms) if c is not None]
+        if clauses:
+            stmt = stmt.where(or_(*clauses) if len(clauses) > 1 else clauses[0])
+
+    if date_from and date_from.strip():
+        stmt = stmt.where(PPATTransaction.tgl_akta >= date_from.strip())
+    if date_to and date_to.strip():
+        stmt = stmt.where(PPATTransaction.tgl_akta <= date_to.strip())
+    if min_nilai is not None:
+        stmt = stmt.where(PPATTransaction.nilai_pengalihan >= min_nilai)
+    if max_nilai is not None:
+        stmt = stmt.where(PPATTransaction.nilai_pengalihan <= max_nilai)
+
+    eff_tx_ids = _parse_int_csv(tx_ids, "tx_ids")
+    if eff_tx_ids:
+        stmt = stmt.where(PPATTransaction.id.in_(eff_tx_ids))
+
     if search and search.strip():
         pat = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -136,6 +209,16 @@ def _query_active_txs(
     search: str | None = None,
     sort_by: str = "tgl_akta",
     sort_dir: str = "desc",
+    months: str | None = None,
+    ppat_ids: str | None = None,
+    jenis_codes: str | None = None,
+    objek_kecs: str | None = None,
+    anomaly_types: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    min_nilai: float | None = None,
+    max_nilai: float | None = None,
+    tx_ids: str | None = None,
 ) -> list[PPATTransaction]:
     base = (
         select(PPATTransaction)
@@ -143,7 +226,10 @@ def _query_active_txs(
         .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
     )
     stmt = _build_active_tx_filter_stmt(
-        base, db, user, year, month, section_param, ppat_id, jenis_code, objek_kec, anomaly_type, search
+        base, db, user, year, month, section_param, ppat_id, jenis_code, objek_kec, anomaly_type, search,
+        months=months, ppat_ids=ppat_ids, jenis_codes=jenis_codes, objek_kecs=objek_kecs,
+        anomaly_types=anomaly_types, date_from=date_from, date_to=date_to,
+        min_nilai=min_nilai, max_nilai=max_nilai, tx_ids=tx_ids,
     )
     stmt = _apply_tx_sort(stmt, sort_by, sort_dir)
     return list(db.scalars(stmt).all())
@@ -240,7 +326,7 @@ def dashboard_summary(
         "prior_period_nilai": prior_nilai,
         "prior_period_setoran": prior_setoran,
         "finding_headline": finding,
-        "last_updated_at": latest_batch.committed_at.isoformat() if (latest_batch and latest_batch.committed_at) else "",
+        "last_updated_at": (_iso(latest_batch.committed_at) or "") if latest_batch else "",
     }
 
 
@@ -405,16 +491,25 @@ def dashboard_compliance(
 def list_transactions(
     year: int = Query(2026),
     month: int | None = Query(None),
+    months: str | None = Query(None),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
+    ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
+    jenis_codes: str | None = Query(None),
     objek_kec: str | None = Query(None),
+    objek_kecs: str | None = Query(None),
     anomaly_type: str | None = Query(None),
+    anomaly_types: str | None = Query(None),
+    date_from: str | None = Query(None),
+    date_to: str | None = Query(None),
+    min_nilai: float | None = Query(None),
+    max_nilai: float | None = Query(None),
     search: str | None = Query(None),
     sort_by: str = Query("tgl_akta"),
     sort_dir: str = Query("desc"),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=200),
+    page_size: int = Query(20, ge=1, le=5000),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -435,6 +530,15 @@ def list_transactions(
         objek_kec,
         anomaly_type,
         search,
+        months=months,
+        ppat_ids=ppat_ids,
+        jenis_codes=jenis_codes,
+        objek_kecs=objek_kecs,
+        anomaly_types=anomaly_types,
+        date_from=date_from,
+        date_to=date_to,
+        min_nilai=min_nilai,
+        max_nilai=max_nilai,
     )
     total_cnt, sum_nilai, sum_njop, sum_setoran = db.execute(agg_stmt).one()
 
@@ -453,6 +557,15 @@ def list_transactions(
         objek_kec,
         anomaly_type,
         search,
+        months=months,
+        ppat_ids=ppat_ids,
+        jenis_codes=jenis_codes,
+        objek_kecs=objek_kecs,
+        anomaly_types=anomaly_types,
+        date_from=date_from,
+        date_to=date_to,
+        min_nilai=min_nilai,
+        max_nilai=max_nilai,
     )
     items_stmt = _apply_tx_sort(items_stmt, sort_by, sort_dir).offset(start).limit(page_size)
     page_items = list(db.scalars(items_stmt).all())
@@ -473,16 +586,31 @@ def export_transactions(
     format: str = Query("xlsx", pattern="^(xlsx|csv)$"),
     year: int = Query(2026),
     month: int | None = Query(None),
+    months: str | None = Query(None),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
+    ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
+    jenis_codes: str | None = Query(None),
     objek_kec: str | None = Query(None),
+    objek_kecs: str | None = Query(None),
     anomaly_type: str | None = Query(None),
+    anomaly_types: str | None = Query(None),
+    date_from: str | None = Query(None),
+    date_to: str | None = Query(None),
+    min_nilai: float | None = Query(None),
+    max_nilai: float | None = Query(None),
+    tx_ids: str | None = Query(None),
     search: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
-    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, anomaly_type, search)
+    rows = _query_active_txs(
+        db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, anomaly_type, search,
+        months=months, ppat_ids=ppat_ids, jenis_codes=jenis_codes, objek_kecs=objek_kecs,
+        anomaly_types=anomaly_types, date_from=date_from, date_to=date_to,
+        min_nilai=min_nilai, max_nilai=max_nilai, tx_ids=tx_ids,
+    )
     scope_slug = (user.section.name if (user.role == "PENGAWASAN" and user.section) else "KPP734_Global").replace(" ", "_")
     period_slug = f"{year}_{month:02d}" if month else str(year)
     filename = f"Transaksi_PPAT_{scope_slug}_{period_slug}.{format}"

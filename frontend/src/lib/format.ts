@@ -172,16 +172,25 @@ export function formatBytes(bytes: number): string {
 	return `${idDecimal2.format(bytes / (1024 * 1024))} MB`;
 }
 
+const witaFormatter = new Intl.DateTimeFormat('en-GB', {
+	timeZone: 'Asia/Makassar',
+	year: 'numeric',
+	month: '2-digit',
+	day: '2-digit',
+	hour: '2-digit',
+	minute: '2-digit',
+	hour12: false
+});
+
 export function formatDateTimeID(iso: string | null | undefined): string {
 	if (!iso) return '—';
-	const d = new Date(iso);
+	const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso.trim())
+		? `${iso.trim()}Z`
+		: iso;
+	const d = new Date(normalized);
 	if (Number.isNaN(d.getTime())) return iso;
-	const yyyy = d.getFullYear();
-	const mm = String(d.getMonth() + 1).padStart(2, '0');
-	const dd = String(d.getDate()).padStart(2, '0');
-	const hh = String(d.getHours()).padStart(2, '0');
-	const mi = String(d.getMinutes()).padStart(2, '0');
-	return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+	const parts = Object.fromEntries(witaFormatter.formatToParts(d).map((p) => [p.type, p.value]));
+	return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} WITA`;
 }
 
 export function colIndexToLetter(colIdx: number): string {
@@ -210,4 +219,19 @@ export function availableYears(
 		years.add(extraYear);
 	}
 	return Array.from(years).sort((a, b) => b - a);
+}
+
+export function latestReportedMonth(
+	batches: { status?: string; is_active_version?: boolean; period_year: number; period_month: number }[],
+	year: number
+): number | null {
+	let best = 0;
+	for (const b of batches) {
+		if (b.status && b.status !== 'COMMITTED') continue;
+		if (b.is_active_version === false) continue;
+		if (b.period_year === year && b.period_month > best) {
+			best = b.period_month;
+		}
+	}
+	return best > 0 ? best : null;
 }
