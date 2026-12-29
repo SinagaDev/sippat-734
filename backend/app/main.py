@@ -3,11 +3,21 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sqlalchemy import inspect
 
 from .config import settings
 from .database import Base, SessionLocal, active_db_mode, engine
+from .models import PPATTransaction
 from .routes import admin, analytics, auth, uploads
 from .seed import ensure_seed_data
+
+
+def _ensure_transaction_indexes() -> None:
+    tx_table = PPATTransaction.__table__
+    existing = {idx["name"] for idx in inspect(engine).get_indexes(tx_table.name)}
+    for idx in tx_table.indexes:
+        if idx.name not in existing:
+            idx.create(bind=engine, checkfirst=True)
 
 
 @asynccontextmanager
@@ -23,6 +33,7 @@ async def lifespan(_app: FastAPI):
             )
     settings.raw_upload_path.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    _ensure_transaction_indexes()
     with SessionLocal() as db:
         ensure_seed_data(db)
         uploads.cleanup_stale_uploads(db)
@@ -31,7 +42,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SIPPAT 734 API — KPP Pratama Batulicin",
-    version="1.2.3",
+    version="1.2.4",
     docs_url="/docs" if settings.APP_ENV != "production" else None,
     redoc_url=None,
     lifespan=lifespan,
