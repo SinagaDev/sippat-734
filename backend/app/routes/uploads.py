@@ -5,7 +5,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from openpyxl.utils import get_column_letter
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -136,6 +136,21 @@ def list_uploads(
     return [serialize_batch(b) for b in batches]
 
 
+async def _read_upload_limited(file: UploadFile, max_bytes: int, chunk_size: int = 1024 * 1024) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Ukuran berkas melebihi batas maksimum {settings.MAX_UPLOAD_MB} MB.",
+            )
+    return bytes(buf)
+
+
 @router.post("/uploads/preview")
 async def preview_upload(
     request: Request,
@@ -151,12 +166,7 @@ async def preview_upload(
             detail="Format berkas ditolak. Hanya mendukung file Excel .xlsx atau .xlsm.",
         )
 
-    data = await file.read()
-    if len(data) > settings.max_upload_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Ukuran berkas melebihi batas maksimum {settings.MAX_UPLOAD_MB} MB.",
-        )
+    data = await _read_upload_limited(file, settings.max_upload_bytes)
 
     tpl = _get_default_template(db)
     try:
@@ -465,51 +475,55 @@ def commit_upload(
         for k, v in stats.items():
             setattr(batch, k, v)
 
-        for row in txs:
-            db.add(
-                PPATTransaction(
-                    batch_id=batch.id,
-                    ppat_id=ppat.id,
-                    period_year=batch.period_year,
-                    period_month=batch.period_month,
-                    version_no=1,
-                    is_active_version=True,
-                    row_no=row["row_no"],
-                    no_akta=row["no_akta"],
-                    tgl_akta=row["tgl_akta"],
-                    jenis_transaksi=row["jenis_transaksi"],
-                    jenis_transaksi_code=row["jenis_transaksi_code"],
-                    penjual_nama=row["penjual_nama"],
-                    penjual_npwp_nik=row["penjual_npwp_nik"],
-                    penjual_alamat=row["penjual_alamat"],
-                    penjual_desa_kel=row["penjual_desa_kel"],
-                    penjual_kec=row["penjual_kec"],
-                    pembeli_nama=row["pembeli_nama"],
-                    pembeli_npwp_nik=row["pembeli_npwp_nik"],
-                    pembeli_alamat=row["pembeli_alamat"],
-                    pembeli_desa_kel=row["pembeli_desa_kel"],
-                    pembeli_kec=row["pembeli_kec"],
-                    objek_alamat=row["objek_alamat"],
-                    objek_desa_kel=row["objek_desa_kel"],
-                    objek_kec=row["objek_kec"],
-                    luas_tanah_m2=row["luas_tanah_m2"],
-                    luas_bangunan_m2=row["luas_bangunan_m2"],
-                    nop=row["nop"],
-                    njop_tanah=row["njop_tanah"],
-                    njop_bangunan=row["njop_bangunan"],
-                    total_njop=row["total_njop"],
-                    nilai_pengalihan=row["nilai_pengalihan"],
-                    ntpn=row["ntpn"],
-                    tgl_penyetoran=row["tgl_penyetoran"],
-                    jumlah_setoran=row["jumlah_setoran"],
-                    keterangan=row["keterangan"],
-                    tax_ratio_pct=row["tax_ratio_pct"],
-                    flag_below_njop=row["flag_below_njop"],
-                    flag_missing_ntpn=row["flag_missing_ntpn"],
-                    flag_tax_rate_mismatch=row["flag_tax_rate_mismatch"],
-                    flag_out_of_period=row["flag_out_of_period"],
-                    has_anomaly=row["has_anomaly"],
-                )
+        if txs:
+            db.execute(
+                insert(PPATTransaction),
+                [
+                    {
+                        "batch_id": batch.id,
+                        "ppat_id": ppat.id,
+                        "period_year": batch.period_year,
+                        "period_month": batch.period_month,
+                        "version_no": 1,
+                        "is_active_version": True,
+                        "row_no": row["row_no"],
+                        "no_akta": row["no_akta"],
+                        "tgl_akta": row["tgl_akta"],
+                        "jenis_transaksi": row["jenis_transaksi"],
+                        "jenis_transaksi_code": row["jenis_transaksi_code"],
+                        "penjual_nama": row["penjual_nama"],
+                        "penjual_npwp_nik": row["penjual_npwp_nik"],
+                        "penjual_alamat": row["penjual_alamat"],
+                        "penjual_desa_kel": row["penjual_desa_kel"],
+                        "penjual_kec": row["penjual_kec"],
+                        "pembeli_nama": row["pembeli_nama"],
+                        "pembeli_npwp_nik": row["pembeli_npwp_nik"],
+                        "pembeli_alamat": row["pembeli_alamat"],
+                        "pembeli_desa_kel": row["pembeli_desa_kel"],
+                        "pembeli_kec": row["pembeli_kec"],
+                        "objek_alamat": row["objek_alamat"],
+                        "objek_desa_kel": row["objek_desa_kel"],
+                        "objek_kec": row["objek_kec"],
+                        "luas_tanah_m2": row["luas_tanah_m2"],
+                        "luas_bangunan_m2": row["luas_bangunan_m2"],
+                        "nop": row["nop"],
+                        "njop_tanah": row["njop_tanah"],
+                        "njop_bangunan": row["njop_bangunan"],
+                        "total_njop": row["total_njop"],
+                        "nilai_pengalihan": row["nilai_pengalihan"],
+                        "ntpn": row["ntpn"],
+                        "tgl_penyetoran": row["tgl_penyetoran"],
+                        "jumlah_setoran": row["jumlah_setoran"],
+                        "keterangan": row["keterangan"],
+                        "tax_ratio_pct": row["tax_ratio_pct"],
+                        "flag_below_njop": row["flag_below_njop"],
+                        "flag_missing_ntpn": row["flag_missing_ntpn"],
+                        "flag_tax_rate_mismatch": row["flag_tax_rate_mismatch"],
+                        "flag_out_of_period": row["flag_out_of_period"],
+                        "has_anomaly": row["has_anomaly"],
+                    }
+                    for row in txs
+                ],
             )
 
         notes = []

@@ -196,7 +196,10 @@ class ReportBatch(Base):
 class PPATTransaction(Base):
     __tablename__ = "ppat_transactions"
     __table_args__ = (
+        Index("ix_tx_active_period", "is_active_version", "period_year", "period_month"),
         Index("ix_tx_ppat_active_period", "ppat_id", "is_active_version", "period_year", "period_month"),
+        Index("ix_tx_tgl_akta", "tgl_akta"),
+        Index("ix_tx_has_anomaly", "has_anomaly"),
         Index("ix_tx_jenis", "jenis_transaksi_code"),
         Index("ix_tx_objek_kec", "objek_kec"),
         Index("ix_tx_ntpn", "ntpn"),

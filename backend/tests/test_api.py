@@ -924,3 +924,27 @@ def test_v120_multiselect_range_filters_and_tx_ids_export(client: TestClient):
     assert summary.status_code == 200
     if summary.json()["last_updated_at"]:
         assert summary.json()["last_updated_at"].endswith("+08:00")
+
+    # SQL-aggregated range summary & breakdown match transaction list total
+    s_rng = client.get("/api/v1/dashboard/summary", params={"year": 2026, "months": "1,2,3"})
+    assert s_rng.status_code == 200
+    t_rng = client.get("/api/v1/transactions", params={"year": 2026, "months": "1,2,3", "page_size": 1})
+    assert s_rng.json()["total_akta"] == t_rng.json()["total"]
+    b_rng = client.get("/api/v1/dashboard/breakdown", params={"year": 2026, "months": "1,2,3"})
+    assert b_rng.status_code == 200
+    assert sum(x["akta_count"] for x in b_rng.json()["byJenis"]) == t_rng.json()["total"]
+
+    # Invalid section_id on user creation returns 400 (not FK 500/409)
+    bad_user = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "bad_sec_user",
+            "full_name": "Bad Section",
+            "nip": "",
+            "role": "PENGAWASAN",
+            "section_id": 999999,
+            "is_active": True,
+            "password": "password123",
+        },
+    )
+    assert bad_user.status_code == 400

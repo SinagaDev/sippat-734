@@ -163,8 +163,20 @@ def _apply_assignment(db: Session, user: User, ppat_ids: list[int], section_id: 
         if not target_sec:
             raise HTTPException(status_code=400, detail="Seksi Pengawasan tujuan tidak valid.")
 
+    ppats_by_id = {
+        p.id: p
+        for p in db.scalars(
+            select(PPATMaster)
+            .options(joinedload(PPATMaster.assigned_section))
+            .where(PPATMaster.id.in_(set(ppat_ids)))
+        ).all()
+    }
+    seen: set[int] = set()
     for pid in ppat_ids:
-        ppat = db.scalar(select(PPATMaster).options(joinedload(PPATMaster.assigned_section)).where(PPATMaster.id == pid))
+        if pid in seen:
+            continue
+        seen.add(pid)
+        ppat = ppats_by_id.get(pid)
         if not ppat:
             continue
         prev_id = ppat.assigned_section_id
@@ -295,6 +307,18 @@ def list_users(_user: User = Depends(require_roles("PKD")), db: Session = Depend
     return [serialize_user(u) for u in users]
 
 
+def _validate_user_section(db: Session, role: str, section_id: int | None) -> None:
+    if role == "PENGAWASAN" and not section_id:
+        raise HTTPException(status_code=400, detail="Pegawai berperan PENGAWASAN wajib ditempatkan pada Seksi Pengawasan.")
+    if section_id is None:
+        return
+    sec = db.get(Section, section_id)
+    if not sec:
+        raise HTTPException(status_code=400, detail="Seksi yang dipilih tidak ditemukan.")
+    if role == "PENGAWASAN" and sec.section_type != "PENGAWASAN":
+        raise HTTPException(status_code=400, detail="Pegawai berperan PENGAWASAN harus ditempatkan pada seksi bertipe PENGAWASAN.")
+
+
 @router.post("/admin/users")
 def create_user(
     payload: UserSaveRequest,
@@ -308,8 +332,7 @@ def create_user(
         raise HTTPException(status_code=409, detail=f'Username "{uname}" sudah terdaftar.')
     if clean_nip and db.scalar(select(User).where(User.nip == clean_nip)):
         raise HTTPException(status_code=409, detail=f'NIP "{clean_nip}" sudah digunakan akun pegawai lain.')
-    if payload.role == "PENGAWASAN" and not payload.section_id:
-        raise HTTPException(status_code=400, detail="Pegawai berperan PENGAWASAN wajib ditempatkan pada Seksi Pengawasan.")
+    _validate_user_section(db, payload.role, payload.section_id)
     if not payload.password or len(payload.password.strip()) < 6:
         raise HTTPException(status_code=400, detail="Kata sandi akun baru minimal 6 karakter.")
 
@@ -362,8 +385,7 @@ def update_user(
     target = db.get(User, target_user_id)
     if not target:
         raise HTTPException(status_code=404, detail="Akun pegawai tidak ditemukan.")
-    if payload.role == "PENGAWASAN" and not payload.section_id:
-        raise HTTPException(status_code=400, detail="Pegawai berperan PENGAWASAN wajib ditempatkan pada Seksi Pengawasan.")
+    _validate_user_section(db, payload.role, payload.section_id)
     if target.role == "PKD" and target.is_active and (payload.role != "PKD" or not payload.is_active):
         if _active_pkd_count(db) <= 1:
             raise HTTPException(

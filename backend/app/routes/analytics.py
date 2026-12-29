@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import asc, desc, func, or_, select
+from sqlalchemy import asc, case, desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import settings
@@ -235,6 +235,20 @@ def _query_active_txs(
     return list(db.scalars(stmt).all())
 
 
+def _tx_agg_columns():
+    return (
+        func.count(PPATTransaction.id),
+        func.coalesce(func.sum(PPATTransaction.nilai_pengalihan), 0),
+        func.coalesce(func.sum(PPATTransaction.total_njop), 0),
+        func.coalesce(func.sum(PPATTransaction.jumlah_setoran), 0),
+        func.coalesce(func.sum(case((PPATTransaction.has_anomaly.is_(True), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((PPATTransaction.flag_below_njop.is_(True), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((PPATTransaction.flag_missing_ntpn.is_(True), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((PPATTransaction.flag_tax_rate_mismatch.is_(True), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((PPATTransaction.flag_out_of_period.is_(True), 1), else_=0)), 0),
+    )
+
+
 @router.get("/dashboard/summary")
 def dashboard_summary(
     year: int = Query(2026),
@@ -251,38 +265,80 @@ def dashboard_summary(
     eff_months = _parse_int_csv(months, "months")
     if not eff_months and month is not None:
         eff_months = [month]
-    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, months=months)
 
-    ppat_stmt = select(PPATMaster).where(PPATMaster.status != "INACTIVE")
+    agg_stmt = _build_active_tx_filter_stmt(
+        select(*_tx_agg_columns()).join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id),
+        db,
+        user,
+        year,
+        month,
+        section_id,
+        ppat_id,
+        jenis_transaksi_code,
+        objek_kec,
+        months=months,
+    )
+    (
+        total_akta,
+        total_nilai,
+        total_njop,
+        total_setoran,
+        total_anomalies,
+        below_njop,
+        missing_ntpn,
+        tax_mismatch,
+        out_of_period,
+    ) = db.execute(agg_stmt).one()
+    total_akta = int(total_akta or 0)
+    total_anomalies = int(total_anomalies or 0)
+    below_njop = int(below_njop or 0)
+    missing_ntpn = int(missing_ntpn or 0)
+    tax_mismatch = int(tax_mismatch or 0)
+    out_of_period = int(out_of_period or 0)
+
+    ppat_stmt = select(PPATMaster.id).where(PPATMaster.status != "INACTIVE")
     ppat_stmt = _filter_sections(ppat_stmt, eff_scope)
     if ppat_id is not None:
         ppat_stmt = ppat_stmt.where(PPATMaster.id == ppat_id)
-    scoped_ppats = list(db.scalars(ppat_stmt).all())
-    scoped_ids = {p.id for p in scoped_ppats}
+    scoped_ids = list(db.scalars(ppat_stmt).all())
 
-    reported_stmt = select(ReportBatch.ppat_id).where(
-        ReportBatch.status == "COMMITTED",
-        ReportBatch.is_active_version.is_(True),
-        ReportBatch.period_year == year,
-    )
-    if eff_months:
-        reported_stmt = reported_stmt.where(ReportBatch.period_month.in_(eff_months))
+    reported_count = 0
     if scoped_ids:
-        reported_stmt = reported_stmt.where(ReportBatch.ppat_id.in_(scoped_ids))
-        reported_count = len(set(db.scalars(reported_stmt).all()))
-    else:
-        reported_count = 0
+        reported_stmt = select(func.count(func.distinct(ReportBatch.ppat_id))).where(
+            ReportBatch.status == "COMMITTED",
+            ReportBatch.is_active_version.is_(True),
+            ReportBatch.period_year == year,
+            ReportBatch.ppat_id.in_(scoped_ids),
+        )
+        if eff_months:
+            reported_stmt = reported_stmt.where(ReportBatch.period_month.in_(eff_months))
+        reported_count = int(db.scalar(reported_stmt) or 0)
 
-    unassigned_count = sum(1 for p in db.scalars(select(PPATMaster).where(PPATMaster.status == "UNASSIGNED")).all())
+    unassigned_count = int(
+        db.scalar(select(func.count(PPATMaster.id)).where(PPATMaster.status == "UNASSIGNED")) or 0
+    )
 
     prior_akta, prior_nilai, prior_setoran = None, None, None
     single_month = eff_months[0] if len(eff_months) == 1 else None
     if single_month:
         prev_year, prev_month = (year - 1, 12) if single_month == 1 else (year, single_month - 1)
-        p_rows = _query_active_txs(db, user, prev_year, prev_month, section_id, ppat_id, jenis_transaksi_code, objek_kec)
-        prior_akta = len(p_rows)
-        prior_nilai = sum(float(r.nilai_pengalihan) for r in p_rows)
-        prior_setoran = sum(float(r.jumlah_setoran) for r in p_rows)
+        prior_stmt = _build_active_tx_filter_stmt(
+            select(
+                func.count(PPATTransaction.id),
+                func.coalesce(func.sum(PPATTransaction.nilai_pengalihan), 0),
+                func.coalesce(func.sum(PPATTransaction.jumlah_setoran), 0),
+            ).join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id),
+            db,
+            user,
+            prev_year,
+            prev_month,
+            section_id,
+            ppat_id,
+            jenis_transaksi_code,
+            objek_kec,
+        )
+        pa, pn, ps = db.execute(prior_stmt).one()
+        prior_akta, prior_nilai, prior_setoran = int(pa or 0), float(pn or 0), float(ps or 0)
 
     scope_label = "Seluruh Seksi KPP Pratama Batulicin"
     if eff_scope:
@@ -298,34 +354,33 @@ def dashboard_summary(
     else:
         sm = sorted(eff_months)
         period_lbl = f"{MONTH_SHORT_ID[sm[0] - 1]}–{MONTH_SHORT_ID[sm[-1] - 1]} {year}"
-    below_njop = sum(1 for r in rows if r.flag_below_njop)
-    missing_ntpn = sum(1 for r in rows if r.flag_missing_ntpn)
-    tax_mismatch = sum(1 for r in rows if r.flag_tax_rate_mismatch)
-    out_of_period = sum(1 for r in rows if r.flag_out_of_period)
-    total_anomalies = sum(1 for r in rows if r.has_anomaly)
-    missing_ppat = max(0, len(scoped_ppats) - reported_count)
 
-    if not scoped_ppats:
+    missing_ppat = max(0, len(scoped_ids) - reported_count)
+
+    if not scoped_ids:
         finding = "Belum ada PPAT aktif pada seksi yang dipilih."
     elif missing_ppat > 0:
-        finding = f"{missing_ppat} dari {len(scoped_ppats)} PPAT belum menyampaikan laporan {period_lbl}; {total_anomalies} akta perlu peninjauan pajak."
+        finding = f"{missing_ppat} dari {len(scoped_ids)} PPAT belum menyampaikan laporan {period_lbl}; {total_anomalies} akta perlu peninjauan pajak."
     elif total_anomalies == 0:
-        finding = f"Seluruh {len(scoped_ppats)} PPAT telah melapor dan tidak ditemukan indikasi anomali pada periode terpilih."
+        finding = f"Seluruh {len(scoped_ids)} PPAT telah melapor dan tidak ditemukan indikasi anomali pada periode terpilih."
     else:
         finding = f"{total_anomalies} akta memiliki indikasi anomali ({below_njop} di bawah NJOP, {missing_ntpn} tanpa NTPN)."
 
     latest_batch = db.scalar(
-        select(ReportBatch).where(ReportBatch.status == "COMMITTED").order_by(desc(ReportBatch.committed_at))
+        select(ReportBatch.committed_at)
+        .where(ReportBatch.status == "COMMITTED")
+        .order_by(desc(ReportBatch.committed_at))
+        .limit(1)
     )
 
     return {
         "scope_label": scope_label,
         "period_label": period_lbl,
-        "total_akta": len(rows),
-        "total_nilai_pengalihan": sum(float(r.nilai_pengalihan) for r in rows),
-        "total_njop": sum(float(r.total_njop) for r in rows),
-        "total_setoran": sum(float(r.jumlah_setoran) for r in rows),
-        "ppat_total_scoped": len(scoped_ppats),
+        "total_akta": total_akta,
+        "total_nilai_pengalihan": float(total_nilai or 0),
+        "total_njop": float(total_njop or 0),
+        "total_setoran": float(total_setoran or 0),
+        "ppat_total_scoped": len(scoped_ids),
         "ppat_reported_scoped": reported_count,
         "ppat_unassigned_count": unassigned_count,
         "total_anomalies": total_anomalies,
@@ -337,7 +392,7 @@ def dashboard_summary(
         "prior_period_nilai": prior_nilai,
         "prior_period_setoran": prior_setoran,
         "finding_headline": finding,
-        "last_updated_at": (_iso(latest_batch.committed_at) or "") if latest_batch else "",
+        "last_updated_at": _iso(latest_batch) or "",
     }
 
 
@@ -351,20 +406,39 @@ def dashboard_trends(
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
-    rows = _query_active_txs(db, user, year, None, section_id, ppat_id, jenis_transaksi_code, objek_kec)
+    stmt = _build_active_tx_filter_stmt(
+        select(
+            PPATTransaction.period_month,
+            func.count(PPATTransaction.id),
+            func.coalesce(func.sum(PPATTransaction.nilai_pengalihan), 0),
+            func.coalesce(func.sum(PPATTransaction.total_njop), 0),
+            func.coalesce(func.sum(PPATTransaction.jumlah_setoran), 0),
+            func.coalesce(func.sum(case((PPATTransaction.has_anomaly.is_(True), 1), else_=0)), 0),
+        ).join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id),
+        db,
+        user,
+        year,
+        None,
+        section_id,
+        ppat_id,
+        jenis_transaksi_code,
+        objek_kec,
+    ).group_by(PPATTransaction.period_month)
+    by_month = {int(row[0]): row for row in db.execute(stmt).all()}
+
     out = []
     for idx, short in enumerate(MONTH_SHORT_ID):
         m = idx + 1
-        m_rows = [r for r in rows if r.period_month == m]
+        row = by_month.get(m)
         out.append(
             {
                 "month": m,
                 "month_short": short,
-                "akta_count": len(m_rows),
-                "nilai_pengalihan": sum(float(r.nilai_pengalihan) for r in m_rows),
-                "total_njop": sum(float(r.total_njop) for r in m_rows),
-                "total_setoran": sum(float(r.jumlah_setoran) for r in m_rows),
-                "anomaly_count": sum(1 for r in m_rows if r.has_anomaly),
+                "akta_count": int(row[1]) if row else 0,
+                "nilai_pengalihan": float(row[2]) if row else 0.0,
+                "total_njop": float(row[3]) if row else 0.0,
+                "total_setoran": float(row[4]) if row else 0.0,
+                "anomaly_count": int(row[5]) if row else 0,
             }
         )
     return out
@@ -382,36 +456,78 @@ def dashboard_breakdown(
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
-    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, months=months)
-    total_nilai = sum(float(r.nilai_pengalihan) for r in rows) or 1.0
+    base_metrics = (
+        func.count(PPATTransaction.id),
+        func.coalesce(func.sum(PPATTransaction.nilai_pengalihan), 0),
+        func.coalesce(func.sum(PPATTransaction.total_njop), 0),
+        func.coalesce(func.sum(PPATTransaction.jumlah_setoran), 0),
+        func.coalesce(func.sum(case((PPATTransaction.has_anomaly.is_(True), 1), else_=0)), 0),
+    )
 
-    def _agg(key_fn, label_fn):
-        buckets: dict[str, dict] = {}
-        for r in rows:
-            k = key_fn(r)
-            b = buckets.setdefault(
-                k,
+    def _run_group(select_cols, group_cols, key_fn, label_fn):
+        stmt = _build_active_tx_filter_stmt(
+            select(*select_cols, *base_metrics)
+            .join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id)
+            .outerjoin(Section, PPATMaster.assigned_section_id == Section.id),
+            db,
+            user,
+            year,
+            month,
+            section_id,
+            ppat_id,
+            jenis_transaksi_code,
+            objek_kec,
+            months=months,
+        ).group_by(*group_cols)
+        n = len(select_cols)
+        items = []
+        for row in db.execute(stmt).all():
+            head = row[:n]
+            cnt, nilai, njop, setoran, anom = row[n:]
+            items.append(
                 {
-                    "key": k,
-                    "label": label_fn(r),
-                    "akta_count": 0,
-                    "nilai_pengalihan": 0.0,
-                    "total_njop": 0.0,
-                    "total_setoran": 0.0,
-                    "anomaly_count": 0,
+                    "key": key_fn(head),
+                    "label": label_fn(head),
+                    "akta_count": int(cnt or 0),
+                    "nilai_pengalihan": float(nilai or 0),
+                    "total_njop": float(njop or 0),
+                    "total_setoran": float(setoran or 0),
+                    "anomaly_count": int(anom or 0),
                     "share_pct": 0.0,
-                },
+                }
             )
-            b["akta_count"] += 1
-            b["nilai_pengalihan"] += float(r.nilai_pengalihan)
-            b["total_njop"] += float(r.total_njop)
-            b["total_setoran"] += float(r.jumlah_setoran)
-            if r.has_anomaly:
-                b["anomaly_count"] += 1
-        items = sorted(buckets.values(), key=lambda x: x["nilai_pengalihan"], reverse=True)
-        for item in items:
-            item["share_pct"] = round((item["nilai_pengalihan"] / total_nilai) * 100.0, 1)
+        items.sort(key=lambda x: x["nilai_pengalihan"], reverse=True)
         return items
+
+    by_jenis = _run_group(
+        (PPATTransaction.jenis_transaksi_code, func.max(PPATTransaction.jenis_transaksi)),
+        (PPATTransaction.jenis_transaksi_code,),
+        lambda h: h[0],
+        lambda h: JENIS_TRANSAKSI_LABELS.get(h[0], h[1] or h[0]),
+    )
+    by_kec = _run_group(
+        (PPATTransaction.objek_kec,),
+        (PPATTransaction.objek_kec,),
+        lambda h: h[0] or "Tidak disebutkan",
+        lambda h: h[0] or "Tidak disebutkan",
+    )
+    by_ppat = _run_group(
+        (PPATTransaction.ppat_id, PPATMaster.nama_notaris),
+        (PPATTransaction.ppat_id, PPATMaster.nama_notaris),
+        lambda h: str(h[0]),
+        lambda h: h[1],
+    )
+    by_section = _run_group(
+        (PPATMaster.assigned_section_id, Section.name),
+        (PPATMaster.assigned_section_id, Section.name),
+        lambda h: str(h[0] or "UNASSIGNED"),
+        lambda h: h[1] if h[1] else "Belum Di-assign",
+    )
+
+    total_nilai = sum(x["nilai_pengalihan"] for x in by_jenis) or 1.0
+    for group in (by_jenis, by_kec, by_ppat, by_section):
+        for item in group:
+            item["share_pct"] = round((item["nilai_pengalihan"] / total_nilai) * 100.0, 1)
 
     kec_stmt = _build_active_tx_filter_stmt(
         select(PPATTransaction.objek_kec)
@@ -431,13 +547,10 @@ def dashboard_breakdown(
     distinct_kec = sorted(k for k in db.scalars(kec_stmt).all() if k)
 
     return {
-        "byJenis": _agg(lambda r: r.jenis_transaksi_code, lambda r: JENIS_TRANSAKSI_LABELS.get(r.jenis_transaksi_code, r.jenis_transaksi)),
-        "byKecamatan": _agg(lambda r: r.objek_kec or "Tidak disebutkan", lambda r: r.objek_kec or "Tidak disebutkan"),
-        "byPpat": _agg(lambda r: str(r.ppat_id), lambda r: r.ppat.nama_notaris),
-        "bySection": _agg(
-            lambda r: str(r.ppat.assigned_section_id or "UNASSIGNED"),
-            lambda r: r.ppat.assigned_section.name if r.ppat.assigned_section else "Belum Di-assign",
-        ),
+        "byJenis": by_jenis,
+        "byKecamatan": by_kec,
+        "byPpat": by_ppat,
+        "bySection": by_section,
         "distinctKecamatan": distinct_kec,
     }
 
