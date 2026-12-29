@@ -47,8 +47,10 @@ jobs:
       - name: Verify sidecar binary exists
         shell: pwsh
         run: |
-          $exe = "src-tauri/binaries/sippat734-server-x86_64-pc-windows-msvc.exe"
+          $exe = "src-tauri/sidecar/sippat734-server.exe"
+          $internal = "src-tauri/sidecar/_internal"
           if (-not (Test-Path $exe)) { throw "Missing sidecar binary: $exe" }
+          if (-not (Test-Path $internal)) { throw "Missing PyInstaller _internal directory: $internal" }
           Get-Item $exe | Select-Object Name, Length
 
       - name: Build Tauri v2 Windows installer (.exe / .msi)

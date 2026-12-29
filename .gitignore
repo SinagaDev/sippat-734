@@ -30,6 +30,7 @@ frontend/build-static/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/*.exe
+src-tauri/sidecar/
 
 # OS / editor artifacts
 .DS_Store

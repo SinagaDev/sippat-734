@@ -50,26 +50,35 @@ fn set_status(app_handle: &tauri::AppHandle, msg: &str) {
     }
 }
 
-fn find_sidecar_binary() -> Option<PathBuf> {
-    let exe_path = std::env::current_exe().ok()?;
-    let exe_dir = exe_path.parent()?;
+fn find_sidecar_binary(app_handle: &tauri::AppHandle) -> Option<PathBuf> {
     let bin_name = if cfg!(windows) {
         "sippat734-server.exe"
     } else {
         "sippat734-server"
     };
-    let direct = exe_dir.join(bin_name);
-    if direct.is_file() {
-        return Some(direct);
+    if let Ok(res_dir) = app_handle.path().resource_dir() {
+        let candidate = res_dir.join("sidecar").join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let exe_path = std::env::current_exe().ok()?;
+    let exe_dir = exe_path.parent()?;
+    let candidate = exe_dir.join("sidecar").join(bin_name);
+    if candidate.is_file() {
+        return Some(candidate);
     }
     None
 }
 
-fn spawn_sidecar() -> Result<Child, String> {
-    let bin = find_sidecar_binary().ok_or_else(|| {
-        "File sippat734-server.exe tidak ditemukan di folder instalasi aplikasi.".to_string()
+fn spawn_sidecar(app_handle: &tauri::AppHandle) -> Result<Child, String> {
+    let bin = find_sidecar_binary(app_handle).ok_or_else(|| {
+        "File sidecar\\sippat734-server.exe tidak ditemukan di folder instalasi aplikasi.".to_string()
     })?;
     let mut cmd = Command::new(&bin);
+    if let Some(bin_dir) = bin.parent() {
+        cmd.current_dir(bin_dir);
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -93,7 +102,7 @@ fn main() {
 
             let mut spawn_err: Option<String> = None;
             if !health_ok() {
-                match spawn_sidecar() {
+                match spawn_sidecar(&app_handle) {
                     Ok(child) => {
                         if let Some(state) = app_handle.try_state::<SidecarState>() {
                             if let Ok(mut guard) = state.0.lock() {
@@ -158,6 +167,7 @@ fn main() {
             if let Some(state) = app_handle.try_state::<SidecarState>() {
                 if let Ok(mut guard) = state.0.lock() {
                     if let Some(mut child) = guard.take() {
+                        // --onedir runs in a single process; avoid tree-kill so detached mysqld.exe survives exit.
                         let _ = child.kill();
                         let _ = child.wait();
                     }

@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Frontend = Join-Path $Root 'frontend'
 $Backend = Join-Path $Root 'backend'
-$BinDir = Join-Path $Root 'src-tauri\binaries'
-$TargetTriple = 'x86_64-pc-windows-msvc'
-$OutExe = "sippat734-server-$TargetTriple.exe"
+$SidecarDist = Join-Path $Backend 'build\pyi-dist'
+$SidecarDir = Join-Path $Root 'src-tauri\sidecar'
+$OutExe = 'sippat734-server.exe'
 
 Write-Host '[1/3] Build frontend static SPA...'
 Push-Location $Frontend
@@ -21,8 +21,10 @@ try {
     Pop-Location
 }
 
-Write-Host '[2/3] Compile FastAPI + static SPA sidecar with PyInstaller...'
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+Write-Host '[2/3] Compile FastAPI + static SPA sidecar with PyInstaller (--onedir)...'
+if (Test-Path $SidecarDist) { Remove-Item -Recurse -Force $SidecarDist }
+if (Test-Path $SidecarDir) { Remove-Item -Recurse -Force $SidecarDir }
+New-Item -ItemType Directory -Force -Path $SidecarDist | Out-Null
 $StaticDist = Join-Path $Frontend 'build-static'
 if (-not (Test-Path (Join-Path $StaticDist 'index.html'))) {
     throw "Static frontend output not found at $StaticDist"
@@ -34,10 +36,10 @@ try {
     & $Python -m PyInstaller `
         --noconfirm `
         --clean `
-        --onefile `
+        --onedir `
         --noconsole `
-        --name "sippat734-server-$TargetTriple" `
-        --distpath $BinDir `
+        --name "sippat734-server" `
+        --distpath $SidecarDist `
         --workpath (Join-Path $Backend 'build\pyi-work') `
         --specpath (Join-Path $Backend 'build\pyi-spec') `
         --add-data "$StaticDist;static_web" `
@@ -66,8 +68,10 @@ try {
         --collect-submodules pymysql `
         --collect-submodules h11 `
         server_entry.py
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 } finally {
     Pop-Location
 }
 
-Write-Host "[3/3] Sidecar ready: $(Join-Path $BinDir $OutExe)"
+Move-Item -Path (Join-Path $SidecarDist 'sippat734-server') -Destination $SidecarDir
+Write-Host "[3/3] Sidecar ready: $(Join-Path $SidecarDir $OutExe)"

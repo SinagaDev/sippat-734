@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SIPPAT 734",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "identifier": "id.go.pajak.batulicin.sippat734",
   "build": {
     "frontendDist": "./loading"
@@ -27,7 +27,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "externalBin": ["binaries/sippat734-server"],
+    "resources": ["sidecar/"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -36,7 +36,7 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "both"
+        "installMode": "currentUser"
       }
     }
   }
