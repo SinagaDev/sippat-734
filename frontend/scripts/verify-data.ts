@@ -38,7 +38,7 @@ async function main() {
 	const sha = await computeSha256Hex(arrayBuf);
 	assert.equal(sha.length, 64, 'SHA-256 hex must be 64 chars');
 
-	const parsed = parseExcelWorkbook(arrayBuf, DEFAULT_MAPPING_TEMPLATE);
+	const parsed = await parseExcelWorkbook(arrayBuf, DEFAULT_MAPPING_TEMPLATE);
 	assert.equal(parsed.mapping_mode, 'EXACT_TEMPLATE', 'Expected EXACT_TEMPLATE on sample');
 	assert.equal(parsed.raw_nik_notaris, '0000000000000000', 'Leading zeros in NIK Notaris must be preserved');
 	assert.equal(parsed.period_month, 11, 'Expected November (11)');

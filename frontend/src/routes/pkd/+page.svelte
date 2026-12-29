@@ -1,35 +1,46 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { detailUrl } from '$lib/dashboard';
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
-	import type { SectionKey } from '$lib/types';
+	import type {
+		BreakdownItem,
+		DashboardFilter,
+		DashboardSummary,
+		MonthlyTrendPoint,
+		SectionKey
+	} from '$lib/types';
 	import type { EChartsOption } from 'echarts';
 	import { appService } from '$lib/api/store.svelte';
 	import ComplianceMatrix from '$lib/components/ComplianceMatrix.svelte';
 	import EChart from '$lib/components/EChart.svelte';
 	import {
+		availableYears,
 		formatCompactIDR,
 		formatDateTimeID,
+		formatDelta,
 		formatIDR,
 		formatInt,
 		formatPct,
 		MONTH_NAMES_ID
 	} from '$lib/format';
-	import type { DashboardFilter } from '$lib/types';
 
-	let selectedYear = $state(2026);
+	let selectedYear = $state(new Date().getFullYear());
 	let selectedMonth = $state<number | null>(11);
 	let selectedSection = $state<SectionKey[]>([]);
+	let trendMetric = $state<'setoran' | 'nilai' | 'akta'>('setoran');
+	let sectionMetric = $state<'setoran' | 'nilai'>('setoran');
 	let exportInfo = $state('');
+	const yearOptions = $derived(availableYears(appService.db.batches, selectedYear));
 
 	function capture() {
-		return { selectedYear, selectedMonth, selectedSection };
+		return { selectedYear, selectedMonth, selectedSection, trendMetric, sectionMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonth, selectedSection } = value);
+			({ selectedYear, selectedMonth, selectedSection, trendMetric, sectionMetric } = value);
 		}
 	};
 
@@ -39,28 +50,195 @@
 		section_ids: selectedSection
 	});
 
-	const summary = $derived(appService.currentUser ? appService.getDashboardSummary(filter) : null);
-	const scopedBreakdowns = $derived(
-		appService.currentUser ? appService.getBreakdowns(filter) : null
-	);
 	const complianceRows = $derived(
 		appService.currentUser ? appService.getComplianceMatrix(selectedYear, selectedSection) : []
 	);
 
+	let liveSummary = $state<DashboardSummary | null>(null);
+	let liveTrends = $state<MonthlyTrendPoint[]>([]);
+	let liveBreakdowns = $state<{
+		byJenis: BreakdownItem[];
+		byKecamatan: BreakdownItem[];
+		byPpat: BreakdownItem[];
+		bySection: BreakdownItem[];
+		distinctKecamatan: string[];
+	} | null>(null);
+	let fetchSeq = 0;
+
+	onMount(() => {
+		if (appService.isLiveApi && appService.currentUser) {
+			appService.hydrateFromBackend();
+		}
+	});
+
+	$effect(() => {
+		if (!appService.isLiveApi || !appService.currentUser) return;
+		const f = { ...filter, section_ids: [...(filter.section_ids ?? [])] };
+		const seq = ++fetchSeq;
+		Promise.all([
+			appService.fetchDashboardSummary(f),
+			appService.fetchMonthlyTrends(f),
+			appService.fetchBreakdowns(f)
+		])
+			.then(([sum, tr, br]) => {
+				if (seq !== fetchSeq) return;
+				liveSummary = sum;
+				liveTrends = tr;
+				liveBreakdowns = br;
+			})
+			.catch(() => null);
+	});
+
+	const summary = $derived(
+		!appService.currentUser
+			? null
+			: appService.isLiveApi
+				? liveSummary
+				: appService.getDashboardSummary(filter)
+	);
+	const trends = $derived(
+		!appService.currentUser
+			? []
+			: appService.isLiveApi
+				? liveTrends
+				: appService.getMonthlyTrends(filter)
+	);
+	const scopedBreakdowns = $derived(
+		!appService.currentUser
+			? null
+			: appService.isLiveApi
+				? liveBreakdowns
+				: appService.getBreakdowns(filter)
+	);
+
+	const nilaiDelta = $derived(
+		summary
+			? formatDelta(
+					summary.total_nilai_pengalihan,
+					summary.prior_period_nilai,
+					'dibanding bulan sebelumnya'
+				)
+			: { text: '—', tone: 'neutral' as const }
+	);
+
+	const setoranDelta = $derived(
+		summary
+			? formatDelta(
+					summary.total_setoran,
+					summary.prior_period_setoran,
+					'dibanding bulan sebelumnya'
+				)
+			: { text: '—', tone: 'neutral' as const }
+	);
+
+	const effectiveTaxPct = $derived(
+		summary && summary.total_nilai_pengalihan > 0
+			? (summary.total_setoran / summary.total_nilai_pengalihan) * 100
+			: 0
+	);
+
+	const trendChartOption = $derived.by((): EChartsOption => {
+		const values = trends.map((t) =>
+			trendMetric === 'setoran'
+				? t.total_setoran
+				: trendMetric === 'nilai'
+					? t.nilai_pengalihan
+					: t.akta_count
+		);
+
+		return {
+			animationDuration: 220,
+			grid: { top: 16, right: 16, bottom: 28, left: 68 },
+			tooltip: {
+				trigger: 'axis',
+				confine: true,
+				backgroundColor: '#061f49',
+				borderWidth: 0,
+				textStyle: { color: '#ffffff', fontFamily: 'Plus Jakarta Sans Variable, sans-serif', fontSize: 12 },
+				formatter: (params: unknown) => {
+					const p = Array.isArray(params) ? params[0] : params;
+					const item = p as { name?: string; value?: number; dataIndex?: number };
+					const pt = trends[item.dataIndex ?? 0];
+					if (!pt) return '';
+					return [
+						`<strong>${item.name ?? ''} ${selectedYear}</strong>`,
+						`Setoran NTPN: <strong>${formatIDR(pt.total_setoran)}</strong>`,
+						`Nilai pengalihan: ${formatIDR(pt.nilai_pengalihan)}`,
+						`Jumlah akta: ${formatInt(pt.akta_count)} akta`
+					].join('<br/>');
+				}
+			},
+			xAxis: {
+				type: 'category',
+				data: trends.map((t) => t.month_short),
+				axisLine: { lineStyle: { color: '#dfe5ef', width: 1 } },
+				axisTick: { show: false },
+				axisLabel: { color: '#50637e', fontSize: 12, fontFamily: 'Plus Jakarta Sans Variable, sans-serif' }
+			},
+			yAxis: {
+				type: 'value',
+				splitNumber: 4,
+				axisLine: { show: false },
+				axisTick: { show: false },
+				splitLine: { lineStyle: { color: '#e9eef5', width: 1 } },
+				axisLabel: {
+					color: '#50637e',
+					fontSize: 12,
+					fontFamily: 'Plus Jakarta Sans Variable, sans-serif',
+					formatter: (val: number) =>
+						trendMetric === 'akta' ? formatInt(val) : formatCompactIDR(val)
+				}
+			},
+			series: [
+				{
+					type: 'bar',
+					barMaxWidth: 28,
+					itemStyle: {
+						borderRadius: [5, 5, 0, 0],
+						color: (params) => {
+							const monthNo = params.dataIndex + 1;
+							return selectedMonth === monthNo ? '#ffca28' : '#2363bf';
+						}
+					},
+					data: values
+				}
+			]
+		};
+	});
+
 	const sectionItems = $derived.by(() => {
-		const totals = new Map(scopedBreakdowns?.bySection.map((item) => [item.key, item.nilai_pengalihan]));
+		const byKey = new Map(scopedBreakdowns?.bySection.map((item) => [item.key, item]));
 		const items = appService.db.sections
 			.filter((s) => s.section_type === 'PENGAWASAN' && (!selectedSection.length || selectedSection.includes(s.id)))
 			.sort((a, b) => a.code.localeCompare(b.code, 'id', { numeric: true }))
-			.map((s) => ({ key: String(s.id), label: s.name, nilai_pengalihan: totals.get(String(s.id)) ?? 0 }));
-		if (totals.has('UNASSIGNED') || selectedSection.includes('UNASSIGNED')) {
-			items.push({ key: 'UNASSIGNED', label: 'Tanpa seksi', nilai_pengalihan: totals.get('UNASSIGNED') ?? 0 });
+			.map((s) => {
+				const found = byKey.get(String(s.id));
+				return {
+					key: String(s.id),
+					label: s.name,
+					nilai_pengalihan: found?.nilai_pengalihan ?? 0,
+					total_setoran: found?.total_setoran ?? 0,
+					akta_count: found?.akta_count ?? 0
+				};
+			});
+		if (byKey.has('UNASSIGNED') || selectedSection.includes('UNASSIGNED')) {
+			const unassigned = byKey.get('UNASSIGNED');
+			items.push({
+				key: 'UNASSIGNED',
+				label: 'Tanpa seksi',
+				nilai_pengalihan: unassigned?.nilai_pengalihan ?? 0,
+				total_setoran: unassigned?.total_setoran ?? 0,
+				akta_count: unassigned?.akta_count ?? 0
+			});
 		}
 		return items;
 	});
 
 	const sectionChartOption = $derived.by((): EChartsOption => {
 		const items = sectionItems;
+		const values = items.map((s) =>
+			sectionMetric === 'setoran' ? s.total_setoran : s.nilai_pengalihan
+		);
 		return {
 			animationDuration: 220,
 			grid: { top: 28, right: 8, bottom: 40, left: 68 },
@@ -83,7 +261,19 @@
 				confine: true,
 				backgroundColor: '#061f49',
 				borderWidth: 0,
-				textStyle: { color: '#ffffff', fontFamily: 'Plus Jakarta Sans Variable, sans-serif', fontSize: 12 }
+				textStyle: { color: '#ffffff', fontFamily: 'Plus Jakarta Sans Variable, sans-serif', fontSize: 12 },
+				formatter: (params: unknown) => {
+					const p = Array.isArray(params) ? params[0] : params;
+					const idx = (p as { dataIndex?: number })?.dataIndex ?? 0;
+					const s = items[idx];
+					if (!s) return '';
+					return [
+						`<strong>${s.label}</strong>`,
+						`Setoran NTPN: <strong>${formatIDR(s.total_setoran)}</strong>`,
+						`Nilai pengalihan: ${formatIDR(s.nilai_pengalihan)}`,
+						`Jumlah akta: ${formatInt(s.akta_count)} akta`
+					].join('<br/>');
+				}
 			},
 			xAxis: {
 				type: 'category',
@@ -106,7 +296,7 @@
 			},
 			series: [
 				{
-					name: 'Nilai pengalihan',
+					name: sectionMetric === 'setoran' ? 'Setoran NTPN' : 'Nilai pengalihan',
 					type: 'bar',
 					barMaxWidth: 56,
 					barWidth: '48%',
@@ -115,21 +305,40 @@
 						position: 'top',
 						color: '#102748',
 						fontWeight: 600,
-						formatter: ({ dataIndex }) => formatCompactIDR(items[dataIndex].nilai_pengalihan)
+						formatter: ({ dataIndex }) => formatCompactIDR(values[dataIndex] ?? 0)
 					},
 					itemStyle: {
 						color: ({ dataIndex }) => items[dataIndex].key === 'UNASSIGNED' ? '#ffca28' : '#2363bf',
 						borderRadius: [6, 6, 0, 0]
 					},
-					data: items.map((s) => s.nilai_pengalihan)
+					data: values
 				}
 			]
 		};
 	});
 
-	const maxPpatShare = $derived(
-		Math.max(...(scopedBreakdowns?.byPpat.map((p) => p.share_pct) ?? [1]), 1)
+	const rankedPpats = $derived.by(() => {
+		const list = [...(scopedBreakdowns?.byPpat ?? [])];
+		if (sectionMetric === 'setoran') {
+			list.sort((a, b) => b.total_setoran - a.total_setoran || b.nilai_pengalihan - a.nilai_pengalihan);
+		} else {
+			list.sort((a, b) => b.nilai_pengalihan - a.nilai_pengalihan);
+		}
+		return list;
+	});
+
+	const maxPpatMetric = $derived(
+		Math.max(
+			...rankedPpats.map((p) =>
+				sectionMetric === 'setoran' ? p.total_setoran : p.nilai_pengalihan
+			),
+			1
+		)
 	);
+
+	function openAnomalyList(type: DashboardFilter['anomaly_type']) {
+		goto(detailUrl({ ...filter, anomaly_type: type }));
+	}
 
 	async function handleGlobalExport(fmt: 'xlsx' | 'csv') {
 		try {
@@ -144,13 +353,13 @@
 </script>
 
 <svelte:head>
-	<title>Ikhtisar PKD — SIPPAT 734</title>
+	<title>Dashboard — SIPPAT 734</title>
 </svelte:head>
 
 {#if summary && scopedBreakdowns}
 	<div class="title-row">
 		<div>
-			<h1>Ikhtisar laporan PPAT</h1>
+			<h1>Dashboard</h1>
 			<p class="title-sub">{summary.finding_headline}</p>
 		</div>
 		<div class="title-actions">
@@ -185,8 +394,9 @@
 
 	<div class="scope-bar">
 		<select class="control-select num" bind:value={selectedYear} aria-label="Tahun laporan">
-			<option value={2026}>Tahun 2026</option>
-			<option value={2025}>Tahun 2025</option>
+			{#each yearOptions as yr (yr)}
+				<option value={yr}>Tahun {yr}</option>
+			{/each}
 		</select>
 
 		<select
@@ -211,22 +421,35 @@
 	</div>
 
 	<div class="kpi-strip">
+		<a class="kpi-cell" href={detailUrl(filter, 'setoran')}>
+			<div class="kpi-label">Setoran PPh / NTPN</div>
+			<div class="kpi-value lead num">{formatCompactIDR(summary.total_setoran)}</div>
+			<div class="kpi-sub">
+				{#if selectedMonth}
+					<span class={setoranDelta.tone === 'good' ? 'good' : ''}>{setoranDelta.text}</span>
+					<span> · Rasio {formatPct(effectiveTaxPct)}</span>
+				{:else}
+					Rasio efektif {formatPct(effectiveTaxPct)} dari pengalihan
+				{/if}
+			</div>
+		</a>
 		<a class="kpi-cell" href={detailUrl(filter, 'nilai')}>
 			<div class="kpi-label">Nilai pengalihan</div>
-			<div class="kpi-value lead num">{formatCompactIDR(summary.total_nilai_pengalihan)}</div>
-			<div class="kpi-sub">Total NJOP {formatCompactIDR(summary.total_njop)}</div>
-		</a>
-		<a class="kpi-cell" href={detailUrl(filter, 'setoran')}>
-			<div class="kpi-label">Total setoran NTPN</div>
-			<div class="kpi-value num">{formatCompactIDR(summary.total_setoran)}</div>
-			<div class="kpi-sub">{formatInt(summary.total_akta)} akta aktif</div>
+			<div class="kpi-value num">{formatCompactIDR(summary.total_nilai_pengalihan)}</div>
+			<div class="kpi-sub">
+				{#if selectedMonth}
+					<span class={nilaiDelta.tone === 'good' ? 'good' : ''}>{nilaiDelta.text}</span>
+				{:else}
+					Total NJOP {formatCompactIDR(summary.total_njop)}
+				{/if}
+			</div>
 		</a>
 		<a class="kpi-cell" href={detailUrl(filter, 'kepatuhan')}>
 			<div class="kpi-label">Kepatuhan PPAT</div>
 			<div class="kpi-value num">
 				{summary.ppat_reported_scoped}<span style="color: var(--muted); font-size: 18px;">/{summary.ppat_total_scoped}</span>
 			</div>
-			<div class="kpi-sub">PPAT aktif melapor</div>
+			<div class="kpi-sub">{formatInt(summary.total_akta)} akta aktif dilaporkan</div>
 		</a>
 		<a class="kpi-cell" href={detailUrl({ ...filter, anomaly_type: 'ALL_ANOMALY' })}>
 			<div class="kpi-label">Anomali pajak</div>
@@ -247,12 +470,149 @@
 		</a>
 	</div>
 
+	<!-- ROW 1: MONTHLY TREND (SETORAN NTPN / NILAI PENGALIHAN / AKTA) + ANOMALY BREAKDOWN -->
+	<div class="app-grid" style="margin-bottom: var(--gap);">
+		<section class="panel" style="grid-column: span 8;">
+			<div class="panel-header">
+				<div>
+					<h2>Tren pelaporan bulanan ({selectedYear})</h2>
+					<div class="panel-meta">Pilih batang untuk memfilter bulan · {selectedSection.length ? summary.scope_label : 'Seluruh Seksi'}</div>
+				</div>
+				<div class="segmented" role="group" aria-label="Pilih metrik grafik tren">
+					<button
+						type="button"
+						aria-pressed={trendMetric === 'setoran'}
+						onclick={() => (trendMetric = 'setoran')}
+					>
+						Setoran NTPN
+					</button>
+					<button
+						type="button"
+						aria-pressed={trendMetric === 'nilai'}
+						onclick={() => (trendMetric = 'nilai')}
+					>
+						Nilai pengalihan
+					</button>
+					<button
+						type="button"
+						aria-pressed={trendMetric === 'akta'}
+						onclick={() => (trendMetric = 'akta')}
+					>
+						Jumlah akta
+					</button>
+				</div>
+			</div>
+
+			<EChart
+				option={trendChartOption}
+				height={224}
+				ariaLabel="Grafik tren bulanan setoran NTPN dan nilai pengalihan PPAT"
+				onSelect={({ dataIndex }) => {
+					const m = dataIndex + 1;
+					selectedMonth = selectedMonth === m ? null : m;
+				}}
+			/>
+
+			<div class="panel-foot">
+				<span class="panel-meta">
+					{selectedMonth
+						? `Menyorot bulan ${MONTH_NAMES_ID[selectedMonth - 1]} ${selectedYear} (klik batang sama untuk tampilkan setahun)`
+						: `Menampilkan akumulasi seluruh bulan ${selectedYear}`}
+				</span>
+				<span class="num" style="font-size: 13px; font-weight: 500;">
+					Total Setoran: {formatCompactIDR(summary.total_setoran)} · NJOP: {formatCompactIDR(summary.total_njop)}
+				</span>
+			</div>
+		</section>
+
+		<section class="panel" style="grid-column: span 4;">
+			<div class="panel-header">
+				<h2>Rincian temuan pengawasan</h2>
+				<span class="panel-meta">{summary.period_label}</span>
+			</div>
+
+			<div style="display: grid; gap: 2px;">
+				<button
+					type="button"
+					class="btn-link"
+					style="display: flex; justify-content: space-between; width: 100%; height: 44px; border-bottom: 1px solid var(--rule); text-decoration: none;"
+					onclick={() => openAnomalyList('BELOW_NJOP')}
+				>
+					<span>Nilai pengalihan &lt; Total NJOP</span>
+					<span class="pill {summary.anomaly_below_njop > 0 ? 'neg' : ''} num">
+						{formatInt(summary.anomaly_below_njop)} akta
+					</span>
+				</button>
+
+				<button
+					type="button"
+					class="btn-link"
+					style="display: flex; justify-content: space-between; width: 100%; height: 44px; border-bottom: 1px solid var(--rule); text-decoration: none;"
+					onclick={() => openAnomalyList('MISSING_NTPN')}
+				>
+					<span>Transaksi wajib tanpa NTPN</span>
+					<span class="pill {summary.anomaly_missing_ntpn > 0 ? 'neg' : ''} num">
+						{formatInt(summary.anomaly_missing_ntpn)} akta
+					</span>
+				</button>
+
+				<button
+					type="button"
+					class="btn-link"
+					style="display: flex; justify-content: space-between; width: 100%; height: 44px; border-bottom: 1px solid var(--rule); text-decoration: none;"
+					onclick={() => openAnomalyList('TAX_MISMATCH')}
+				>
+					<span>Selisih rasio PPh (≠ 2,5%)</span>
+					<span class="pill {summary.anomaly_tax_mismatch > 0 ? 'warn' : ''} num">
+						{formatInt(summary.anomaly_tax_mismatch)} akta
+					</span>
+				</button>
+
+				<button
+					type="button"
+					class="btn-link"
+					style="display: flex; justify-content: space-between; width: 100%; height: 44px; text-decoration: none;"
+					onclick={() => openAnomalyList('OUT_OF_PERIOD')}
+				>
+					<span>Tanggal akta di luar periode</span>
+					<span class="pill {summary.anomaly_out_of_period > 0 ? 'warn' : ''} num">
+						{formatInt(summary.anomaly_out_of_period)} akta
+					</span>
+				</button>
+			</div>
+
+			<div class="panel-foot">
+				<span class="panel-meta">APHT & Waris dikecualikan dari wajib NTPN</span>
+				<button type="button" class="btn-link" onclick={() => openAnomalyList('ALL_ANOMALY')}>
+					Buka semua →
+				</button>
+			</div>
+		</section>
+	</div>
+
+	<!-- ROW 2: PER-SECTION & PER-PPAT COMPARISON (SETORAN NTPN VS NILAI PENGALIHAN) -->
 	<div class="app-grid" style="margin-bottom: var(--gap);">
 		<section class="panel" style="grid-column: span 7;">
 			<div class="panel-header">
 				<div>
-					<h2>Nilai pengalihan per seksi</h2>
+					<h2>{sectionMetric === 'setoran' ? 'Setoran NTPN per seksi' : 'Nilai pengalihan per seksi'}</h2>
 					<div class="panel-meta">{selectedSection.length ? summary.scope_label : 'Seluruh Seksi Pengawasan'} · {summary.period_label}</div>
+				</div>
+				<div class="segmented" role="group" aria-label="Pilih metrik perbandingan seksi">
+					<button
+						type="button"
+						aria-pressed={sectionMetric === 'setoran'}
+						onclick={() => (sectionMetric = 'setoran')}
+					>
+						Setoran NTPN
+					</button>
+					<button
+						type="button"
+						aria-pressed={sectionMetric === 'nilai'}
+						onclick={() => (sectionMetric = 'nilai')}
+					>
+						Nilai pengalihan
+					</button>
 				</div>
 			</div>
 			{#if sectionItems.length}
@@ -260,10 +620,15 @@
 					option={sectionChartOption}
 					onSelect={({ dataIndex }) => {
 						const key = sectionItems[dataIndex].key;
-						goto(detailUrl({ ...filter, section_ids: [key === 'UNASSIGNED' ? key : Number(key)] }, 'nilai'));
+						goto(
+							detailUrl(
+								{ ...filter, section_ids: [key === 'UNASSIGNED' ? key : Number(key)] },
+								sectionMetric
+							)
+						);
 					}}
 					height={252}
-					ariaLabel="Distribusi nilai pengalihan antar Seksi Pengawasan"
+					ariaLabel="Distribusi setoran NTPN dan nilai pengalihan antar Seksi Pengawasan"
 				/>
 			{:else}
 				<div class="empty-box">Belum ada transaksi pada periode ini.</div>
@@ -277,26 +642,29 @@
 		<section class="panel" style="grid-column: span 5;">
 			<div class="panel-header">
 				<h2>Kontribusi PPAT terbesar</h2>
-				<span class="panel-meta">{summary.period_label}</span>
+				<span class="panel-meta">{sectionMetric === 'setoran' ? 'Berdasarkan setoran NTPN' : 'Berdasarkan nilai pengalihan'}</span>
 			</div>
 
-			{#if scopedBreakdowns.byPpat.length === 0}
+			{#if rankedPpats.length === 0}
 				<div class="empty-box">Belum ada transaksi PPAT pada periode ini.</div>
 			{:else}
 				<div class="share-list">
-					{#each scopedBreakdowns.byPpat.slice(0, 5) as item (item.key)}
-						<a class="share-row" href={detailUrl({ ...filter, ppat_id: Number(item.key) })}>
+					{#each rankedPpats.slice(0, 5) as item (item.key)}
+						<a
+							class="share-row"
+							href={detailUrl({ ...filter, ppat_id: Number(item.key) }, sectionMetric)}
+						>
 							<div
 								class="share-fill"
-								style="width: {Math.max(4, Math.round((item.share_pct / maxPpatShare) * 100))}%;"
+								style="width: {Math.max(4, Math.round(((sectionMetric === 'setoran' ? item.total_setoran : item.nilai_pengalihan) / maxPpatMetric) * 100))}%;"
 							></div>
 							<span style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={item.label}>
 								{item.label}
 							</span>
-							<span class="num" style="font-weight: 500;">
-								{formatCompactIDR(item.nilai_pengalihan)}
+							<span class="num" style="font-weight: 500; white-space: nowrap;">
+								{formatCompactIDR(item.total_setoran)}
 								<span style="color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 4px;">
-									{formatPct(item.share_pct, 1)}
+									dari {formatCompactIDR(item.nilai_pengalihan)}
 								</span>
 							</span>
 						</a>

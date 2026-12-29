@@ -271,6 +271,7 @@ export interface DashboardSummary {
 	anomaly_out_of_period: number;
 	prior_period_akta: number | null;
 	prior_period_nilai: number | null;
+	prior_period_setoran: number | null;
 	finding_headline: string;
 	last_updated_at: string;
 }
@@ -299,7 +300,7 @@ export interface BreakdownItem {
 
 export interface ComplianceMonthCell {
 	month: number;
-	status: 'REPORTED' | 'REVISION' | 'MISSING';
+	status: 'REPORTED' | 'MISSING';
 	batch_id: number | null;
 	version_no: number | null;
 	akta_count: number;

@@ -1,19 +1,25 @@
 import csv
 import io
+from typing import Any
 from urllib.parse import quote
 
-import openpyxl
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import asc, desc, or_, select
+from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import settings
 from ..database import get_db
-from ..excel_engine import JENIS_TRANSAKSI_LABELS, MONTH_SHORT_ID, build_raw_excel_bytes, month_label
+from ..excel_engine import (
+    JENIS_TRANSAKSI_LABELS,
+    MONTH_SHORT_ID,
+    build_ppat_sheets_excel_bytes,
+    month_label,
+    sanitize_spreadsheet_text,
+)
 from ..models import PPATMaster, PPATTransaction, ReportBatch, Section, User
 from ..security import get_client_ip, record_audit, require_roles
-from ..serializers import serialize_batch, serialize_transaction
+from ..serializers import serialize_transaction
 
 router = APIRouter(tags=["analytics"])
 
@@ -45,7 +51,8 @@ def _filter_sections(stmt, scope: set[int | None]):
     return stmt.where(condition)
 
 
-def _query_active_txs(
+def _build_active_tx_filter_stmt(
+    stmt,
     db: Session,
     user: User,
     year: int,
@@ -56,18 +63,11 @@ def _query_active_txs(
     objek_kec: str | None = None,
     anomaly_type: str | None = None,
     search: str | None = None,
-    sort_by: str = "tgl_akta",
-    sort_dir: str = "desc",
-) -> list[PPATTransaction]:
+):
     eff_scope = _resolve_section_scope(user, section_param)
-    stmt = (
-        select(PPATTransaction)
-        .join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id)
-        .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
-        .where(
-            PPATTransaction.is_active_version.is_(True),
-            PPATTransaction.period_year == year,
-        )
+    stmt = stmt.where(
+        PPATTransaction.is_active_version.is_(True),
+        PPATTransaction.period_year == year,
     )
     if month is not None:
         stmt = stmt.where(PPATTransaction.period_month == month)
@@ -108,14 +108,44 @@ def _query_active_txs(
                 PPATMaster.nik_notaris.ilike(pat),
             )
         )
+    return stmt
 
+
+def _apply_tx_sort(stmt, sort_by: str, sort_dir: str):
     sort_col = {
         "nilai_pengalihan": PPATTransaction.nilai_pengalihan,
         "total_njop": PPATTransaction.total_njop,
         "jumlah_setoran": PPATTransaction.jumlah_setoran,
         "no_akta": PPATTransaction.no_akta,
+        "ppat_nama": PPATMaster.nama_notaris,
+        "status": PPATTransaction.has_anomaly,
     }.get(sort_by, PPATTransaction.tgl_akta)
-    stmt = stmt.order_by(asc(sort_col) if sort_dir == "asc" else desc(sort_col), desc(PPATTransaction.id))
+    return stmt.order_by(asc(sort_col) if sort_dir == "asc" else desc(sort_col), desc(PPATTransaction.id))
+
+
+def _query_active_txs(
+    db: Session,
+    user: User,
+    year: int,
+    month: int | None,
+    section_param: str | None,
+    ppat_id: int | None = None,
+    jenis_code: str | None = None,
+    objek_kec: str | None = None,
+    anomaly_type: str | None = None,
+    search: str | None = None,
+    sort_by: str = "tgl_akta",
+    sort_dir: str = "desc",
+) -> list[PPATTransaction]:
+    base = (
+        select(PPATTransaction)
+        .join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id)
+        .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
+    )
+    stmt = _build_active_tx_filter_stmt(
+        base, db, user, year, month, section_param, ppat_id, jenis_code, objek_kec, anomaly_type, search
+    )
+    stmt = _apply_tx_sort(stmt, sort_by, sort_dir)
     return list(db.scalars(stmt).all())
 
 
@@ -155,11 +185,13 @@ def dashboard_summary(
 
     unassigned_count = sum(1 for p in db.scalars(select(PPATMaster).where(PPATMaster.status == "UNASSIGNED")).all())
 
-    prior_akta, prior_nilai = None, None
-    if month and month > 1:
-        p_rows = _query_active_txs(db, user, year, month - 1, section_id, ppat_id, jenis_transaksi_code, objek_kec)
+    prior_akta, prior_nilai, prior_setoran = None, None, None
+    if month:
+        prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
+        p_rows = _query_active_txs(db, user, prev_year, prev_month, section_id, ppat_id, jenis_transaksi_code, objek_kec)
         prior_akta = len(p_rows)
         prior_nilai = sum(float(r.nilai_pengalihan) for r in p_rows)
+        prior_setoran = sum(float(r.jumlah_setoran) for r in p_rows)
 
     scope_label = "Seluruh Seksi KPP Pratama Batulicin"
     if eff_scope:
@@ -206,6 +238,7 @@ def dashboard_summary(
         "anomaly_out_of_period": out_of_period,
         "prior_period_akta": prior_akta,
         "prior_period_nilai": prior_nilai,
+        "prior_period_setoran": prior_setoran,
         "finding_headline": finding,
         "last_updated_at": latest_batch.committed_at.isoformat() if (latest_batch and latest_batch.committed_at) else "",
     }
@@ -282,6 +315,22 @@ def dashboard_breakdown(
             item["share_pct"] = round((item["nilai_pengalihan"] / total_nilai) * 100.0, 1)
         return items
 
+    kec_stmt = _build_active_tx_filter_stmt(
+        select(PPATTransaction.objek_kec)
+        .join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id)
+        .where(PPATTransaction.objek_kec.is_not(None))
+        .distinct(),
+        db,
+        user,
+        year,
+        month,
+        section_id,
+        ppat_id,
+        jenis_transaksi_code,
+        None,
+    )
+    distinct_kec = sorted(k for k in db.scalars(kec_stmt).all() if k)
+
     return {
         "byJenis": _agg(lambda r: r.jenis_transaksi_code, lambda r: JENIS_TRANSAKSI_LABELS.get(r.jenis_transaksi_code, r.jenis_transaksi)),
         "byKecamatan": _agg(lambda r: r.objek_kec or "Tidak disebutkan", lambda r: r.objek_kec or "Tidak disebutkan"),
@@ -290,6 +339,7 @@ def dashboard_breakdown(
             lambda r: str(r.ppat.assigned_section_id or "UNASSIGNED"),
             lambda r: r.ppat.assigned_section.name if r.ppat.assigned_section else "Belum Di-assign",
         ),
+        "distinctKecamatan": distinct_kec,
     }
 
 
@@ -368,17 +418,52 @@ def list_transactions(
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
-    rows = _query_active_txs(db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, anomaly_type, search, sort_by, sort_dir)
+    agg_stmt = _build_active_tx_filter_stmt(
+        select(
+            func.count(PPATTransaction.id),
+            func.coalesce(func.sum(PPATTransaction.nilai_pengalihan), 0),
+            func.coalesce(func.sum(PPATTransaction.total_njop), 0),
+            func.coalesce(func.sum(PPATTransaction.jumlah_setoran), 0),
+        ).join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id),
+        db,
+        user,
+        year,
+        month,
+        section_id,
+        ppat_id,
+        jenis_transaksi_code,
+        objek_kec,
+        anomaly_type,
+        search,
+    )
+    total_cnt, sum_nilai, sum_njop, sum_setoran = db.execute(agg_stmt).one()
+
     start = (page - 1) * page_size
-    page_items = rows[start : start + page_size]
+    items_stmt = _build_active_tx_filter_stmt(
+        select(PPATTransaction)
+        .join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id)
+        .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section)),
+        db,
+        user,
+        year,
+        month,
+        section_id,
+        ppat_id,
+        jenis_transaksi_code,
+        objek_kec,
+        anomaly_type,
+        search,
+    )
+    items_stmt = _apply_tx_sort(items_stmt, sort_by, sort_dir).offset(start).limit(page_size)
+    page_items = list(db.scalars(items_stmt).all())
     return {
         "items": [serialize_transaction(r) for r in page_items],
-        "total": len(rows),
+        "total": int(total_cnt or 0),
         "page": page,
         "page_size": page_size,
-        "sum_nilai_pengalihan": sum(float(r.nilai_pengalihan) for r in rows),
-        "sum_total_njop": sum(float(r.total_njop) for r in rows),
-        "sum_setoran": sum(float(r.jumlah_setoran) for r in rows),
+        "sum_nilai_pengalihan": float(sum_nilai or 0),
+        "sum_total_njop": float(sum_njop or 0),
+        "sum_setoran": float(sum_setoran or 0),
     }
 
 
@@ -447,55 +532,94 @@ def export_transactions(
             "LUAS TANAH", "LUAS BANGUNAN", "NOP", "NJOP TANAH", "NJOP BANGUNAN",
             "NILAI PENGALIHAN", "NTPN", "TGL PENYETORAN", "JUMLAH", "KET",
         ]
+        def _csv_id(val: str) -> str:
+            return f"'{val}" if val and not val.startswith("'") else val
+
         buf = io.StringIO()
         buf.write("\ufeff")
         writer = csv.writer(buf)
         writer.writerow(csv_headers)
         for d in dict_rows:
             writer.writerow([
-                d["row_no"], d["no_akta"], d["tgl_akta"], d["jenis_transaksi"],
-                d["penjual_nama"], f"'{d['penjual_npwp_nik']}" if d["penjual_npwp_nik"] else "",
-                d["penjual_alamat"], d["penjual_desa_kel"], d["penjual_kec"],
-                d["pembeli_nama"], f"'{d['pembeli_npwp_nik']}" if d["pembeli_npwp_nik"] else "",
-                d["pembeli_alamat"], d["pembeli_desa_kel"], d["pembeli_kec"],
-                d["objek_alamat"], d["objek_desa_kel"], d["objek_kec"],
-                d["luas_tanah_m2"], d["luas_bangunan_m2"], f"'{d['nop']}" if d["nop"] else "",
-                d["njop_tanah"], d["njop_bangunan"], d["nilai_pengalihan"],
-                f"'{d['ntpn']}" if d["ntpn"] else "", d["tgl_penyetoran"], d["jumlah_setoran"], d["keterangan"],
+                d["row_no"],
+                sanitize_spreadsheet_text(d["no_akta"]),
+                sanitize_spreadsheet_text(d["tgl_akta"]),
+                sanitize_spreadsheet_text(d["jenis_transaksi"]),
+                sanitize_spreadsheet_text(d["penjual_nama"]),
+                _csv_id(sanitize_spreadsheet_text(d["penjual_npwp_nik"])),
+                sanitize_spreadsheet_text(d["penjual_alamat"]),
+                sanitize_spreadsheet_text(d["penjual_desa_kel"]),
+                sanitize_spreadsheet_text(d["penjual_kec"]),
+                sanitize_spreadsheet_text(d["pembeli_nama"]),
+                _csv_id(sanitize_spreadsheet_text(d["pembeli_npwp_nik"])),
+                sanitize_spreadsheet_text(d["pembeli_alamat"]),
+                sanitize_spreadsheet_text(d["pembeli_desa_kel"]),
+                sanitize_spreadsheet_text(d["pembeli_kec"]),
+                sanitize_spreadsheet_text(d["objek_alamat"]),
+                sanitize_spreadsheet_text(d["objek_desa_kel"]),
+                sanitize_spreadsheet_text(d["objek_kec"]),
+                d["luas_tanah_m2"],
+                d["luas_bangunan_m2"],
+                _csv_id(sanitize_spreadsheet_text(d["nop"])),
+                d["njop_tanah"],
+                d["njop_bangunan"],
+                d["nilai_pengalihan"],
+                _csv_id(sanitize_spreadsheet_text(d["ntpn"])),
+                sanitize_spreadsheet_text(d["tgl_penyetoran"]),
+                d["jumlah_setoran"],
+                sanitize_spreadsheet_text(d["keterangan"]),
             ])
         return StreamingResponse(
             iter([buf.getvalue().encode("utf-8")]),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+                "X-Export-Count": str(len(rows)),
+                "Access-Control-Expose-Headers": "Content-Disposition, X-Export-Count",
+            },
         )
 
-    unique_ppats = {r.ppat_id: r.ppat for r in rows}
-    if len(unique_ppats) == 1:
-        only_ppat = next(iter(unique_ppats.values()))
-        meta_nama = only_ppat.nama_notaris
-        meta_nik = only_ppat.nik_notaris
-    elif len(unique_ppats) > 1:
-        meta_nama = f"Gabungan ({len(unique_ppats)} PPAT)"
-        meta_nik = "Semua NIK"
-    elif ppat_id is not None:
-        picked = db.get(PPATMaster, ppat_id)
-        meta_nama = picked.nama_notaris if picked else "-"
-        meta_nik = picked.nik_notaris if picked else "-"
-    else:
-        meta_nama = "-"
-        meta_nik = "-"
+    grouped_rows: dict[int, list[dict[str, Any]]] = {}
+    ppat_meta: dict[int, PPATMaster] = {}
+    for r, d in zip(rows, dict_rows):
+        ppat_meta[r.ppat_id] = r.ppat
+        grouped_rows.setdefault(r.ppat_id, []).append(d)
 
-    xlsx_bytes = build_raw_excel_bytes(
-        nama_notaris=meta_nama,
-        nik_notaris=meta_nik,
+    sheets: list[dict[str, Any]] = []
+    for pid in sorted(grouped_rows.keys()):
+        ppat = ppat_meta[pid]
+        sheets.append(
+            {
+                "nama_notaris": ppat.nama_notaris if ppat else f"PPAT {pid}",
+                "nik_notaris": ppat.nik_notaris if ppat else "-",
+                "rows": grouped_rows[pid],
+            }
+        )
+
+    if not sheets and ppat_id is not None:
+        picked = db.get(PPATMaster, ppat_id)
+        if picked:
+            sheets.append(
+                {
+                    "nama_notaris": picked.nama_notaris,
+                    "nik_notaris": picked.nik_notaris,
+                    "rows": [],
+                }
+            )
+
+    xlsx_bytes = build_ppat_sheets_excel_bytes(
+        sheets=sheets,
         period_month=month,
         period_year=year,
-        rows=dict_rows,
     )
     return StreamingResponse(
         io.BytesIO(xlsx_bytes),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "X-Export-Count": str(len(rows)),
+            "Access-Control-Expose-Headers": "Content-Disposition, X-Export-Count",
+        },
     )
 
 
@@ -532,31 +656,3 @@ def download_raw_soft_copy(
         filename=batch.original_filename,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(batch.original_filename)}"},
     )
-
-
-@router.get("/batches/{batch_id}/versions")
-def batch_versions(
-    batch_id: int,
-    _user: User = Depends(require_roles("PKD")),
-    db: Session = Depends(get_db),
-):
-    target = db.get(ReportBatch, batch_id)
-    if not target:
-        raise HTTPException(status_code=404, detail="Batch tidak ditemukan.")
-    versions = list(
-        db.scalars(
-            select(ReportBatch)
-            .options(
-                joinedload(ReportBatch.ppat).joinedload(PPATMaster.assigned_section),
-                joinedload(ReportBatch.uploader),
-            )
-            .where(
-                ReportBatch.status == "COMMITTED",
-                ReportBatch.ppat_id == target.ppat_id,
-                ReportBatch.period_year == target.period_year,
-                ReportBatch.period_month == target.period_month,
-            )
-            .order_by(ReportBatch.version_no.desc())
-        ).all()
-    )
-    return [serialize_batch(v) for v in versions]

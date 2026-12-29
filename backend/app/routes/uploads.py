@@ -1,14 +1,18 @@
+from datetime import timedelta
 from pathlib import Path
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from openpyxl.utils import get_column_letter
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import settings
 from ..database import get_db
 from ..excel_engine import (
+    clean_tax_id,
     compute_sha256,
     extract_rows_with_mapping,
     load_resolved_grid,
@@ -69,6 +73,49 @@ def _summarize_batch_stats(txs: list[dict], issues: list[dict]) -> dict:
     }
 
 
+def _remove_raw_file_if_unreferenced(db: Session, stored_path: str | None) -> None:
+    if not stored_path:
+        return
+    active_refs = db.scalar(
+        select(func.count(ReportBatch.id)).where(
+            ReportBatch.stored_path == stored_path,
+            ReportBatch.status.in_(("STAGING", "COMMITTED")),
+        )
+    )
+    if (active_refs or 0) > 0:
+        return
+    raw_dir = settings.raw_upload_path.resolve()
+    candidate = (raw_dir / stored_path).resolve()
+    if candidate.is_relative_to(raw_dir) and candidate.is_file():
+        candidate.unlink(missing_ok=True)
+
+
+def cleanup_stale_uploads(db: Session, max_staging_hours: int = 24) -> None:
+    cutoff = utcnow() - timedelta(hours=max_staging_hours)
+    stale_staging = list(
+        db.scalars(
+            select(ReportBatch).where(
+                ReportBatch.status == "STAGING",
+                ReportBatch.uploaded_at < cutoff,
+            )
+        ).all()
+    )
+    for b in stale_staging:
+        b.status = "CANCELLED"
+    if stale_staging:
+        db.commit()
+
+    cancelled_paths = list(
+        db.scalars(
+            select(ReportBatch.stored_path)
+            .where(ReportBatch.status == "CANCELLED")
+            .distinct()
+        ).all()
+    )
+    for sp in cancelled_paths:
+        _remove_raw_file_if_unreferenced(db, sp)
+
+
 @router.get("/uploads")
 def list_uploads(
     user: User = Depends(require_roles("PELAYANAN", "PKD")),
@@ -120,6 +167,7 @@ async def preview_upload(
             pph_rate_pct=float(tpl.pph_rate_pct),
             pph_tolerance_pct=float(tpl.pph_tolerance_pct),
             ntpn_exempt_codes=list(tpl.ntpn_exempt_codes_json or ["APHT", "WARIS"]),
+            default_data_start_row=int(tpl.data_start_row or 8),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -220,13 +268,15 @@ def remap_upload(
         raise HTTPException(status_code=404, detail="Berkas Excel staging tidak ditemukan di server.")
 
     if payload.nik_notaris is not None:
-        batch.raw_nik_notaris = payload.nik_notaris.strip()
+        batch.raw_nik_notaris = clean_tax_id(payload.nik_notaris, pad16=True) or ""
     if payload.nama_notaris is not None:
         batch.raw_nama_notaris = payload.nama_notaris.strip()
     if payload.period_month is not None:
         batch.period_month = payload.period_month
     if payload.period_year is not None:
         batch.period_year = payload.period_year
+    if payload.data_start_row is not None:
+        batch.data_start_row = payload.data_start_row
 
     mappings = list(batch.mapping_snapshot_json or [])
     avail_cols = list(batch.available_columns_json or [])
@@ -347,126 +397,143 @@ def commit_upload(
     if any(i["severity"] == "ERROR" for i in issues):
         raise HTTPException(status_code=400, detail="Validasi ulang menemukan error penghalang pada berkas.")
 
-    # 1. Auto-create PPATMaster as UNASSIGNED when NIK Notaris is new
-    ppat = db.scalar(select(PPATMaster).where(PPATMaster.nik_notaris == batch.raw_nik_notaris))
-    is_new_ppat = False
-    if not ppat:
-        is_new_ppat = True
-        ppat = PPATMaster(
-            nik_notaris=batch.raw_nik_notaris,
-            nama_notaris=batch.raw_nama_notaris or f"PPAT {batch.raw_nik_notaris}",
-            wilayah_kerja="Belum ditentukan (otomatis dari unggahan)",
-            assigned_section_id=None,
-            status="UNASSIGNED",
-            auto_created=True,
-            created_by=user.id,
+    clean_nik = clean_tax_id(batch.raw_nik_notaris, pad16=True) or ""
+    if not re.fullmatch(r"\d{16}", clean_nik):
+        raise HTTPException(
+            status_code=400,
+            detail="NIK Notaris wajib tepat 16 digit angka sebelum laporan dapat disimpan.",
         )
-        db.add(ppat)
-        db.flush()
+    batch.raw_nik_notaris = clean_nik
 
-    # 2. Replace existing report for the same (ppat_id, year, month) — no multi-version history
-    prior_batches = list(
-        db.scalars(
-            select(ReportBatch).where(
-                ReportBatch.id != batch.id,
-                ReportBatch.ppat_id == ppat.id,
-                ReportBatch.period_year == batch.period_year,
-                ReportBatch.period_month == batch.period_month,
-                ReportBatch.status == "COMMITTED",
+    # 1. Auto-create PPATMaster as UNASSIGNED when NIK Notaris is new (row-lock on MySQL to avoid commit races)
+    try:
+        ppat = db.scalar(
+            select(PPATMaster).where(PPATMaster.nik_notaris == clean_nik).with_for_update()
+        )
+        is_new_ppat = False
+        if not ppat:
+            is_new_ppat = True
+            ppat = PPATMaster(
+                nik_notaris=clean_nik,
+                nama_notaris=batch.raw_nama_notaris or f"PPAT {clean_nik}",
+                wilayah_kerja="Belum ditentukan (otomatis dari unggahan)",
+                assigned_section_id=None,
+                status="UNASSIGNED",
+                auto_created=True,
+                created_by=user.id,
             )
-        ).all()
-    )
-    replaced = len(prior_batches) > 0
-    old_raw_paths = [b.stored_path for b in prior_batches if b.stored_path and b.stored_path != batch.stored_path]
+            db.add(ppat)
+            db.flush()
 
-    if prior_batches:
-        prior_ids = [b.id for b in prior_batches]
+        # 2. Replace existing report for the same (ppat_id, year, month) — no multi-version history
+        prior_batches = list(
+            db.scalars(
+                select(ReportBatch).where(
+                    ReportBatch.id != batch.id,
+                    ReportBatch.ppat_id == ppat.id,
+                    ReportBatch.period_year == batch.period_year,
+                    ReportBatch.period_month == batch.period_month,
+                    ReportBatch.status == "COMMITTED",
+                )
+            ).all()
+        )
+        replaced = len(prior_batches) > 0
+        old_raw_paths = [b.stored_path for b in prior_batches if b.stored_path and b.stored_path != batch.stored_path]
+
+        if prior_batches:
+            prior_ids = [b.id for b in prior_batches]
+            batch.replaces_batch_id = None
+            db.execute(
+                update(ReportBatch)
+                .where(ReportBatch.replaces_batch_id.in_(prior_ids))
+                .values(replaces_batch_id=None)
+            )
+            db.execute(delete(PPATTransaction).where(PPATTransaction.batch_id.in_(prior_ids)))
+            db.execute(delete(ReportBatch).where(ReportBatch.id.in_(prior_ids)))
+            db.flush()
+
+        # 3. Commit final batch & insert transactions atomically
+        batch.ppat_id = ppat.id
+        batch.is_new_ppat = is_new_ppat
+        batch.version_no = 1
         batch.replaces_batch_id = None
-        db.execute(
-            update(ReportBatch)
-            .where(ReportBatch.replaces_batch_id.in_(prior_ids))
-            .values(replaces_batch_id=None)
-        )
-        db.execute(delete(PPATTransaction).where(PPATTransaction.batch_id.in_(prior_ids)))
-        db.execute(delete(ReportBatch).where(ReportBatch.id.in_(prior_ids)))
-        db.flush()
+        batch.is_active_version = True
+        batch.status = "COMMITTED"
+        batch.committed_at = utcnow()
+        batch.issues_json = issues
+        stats = _summarize_batch_stats(txs, issues)
+        for k, v in stats.items():
+            setattr(batch, k, v)
 
-    # 3. Commit final batch & insert transactions atomically
-    batch.ppat_id = ppat.id
-    batch.is_new_ppat = is_new_ppat
-    batch.version_no = 1
-    batch.replaces_batch_id = None
-    batch.is_active_version = True
-    batch.status = "COMMITTED"
-    batch.committed_at = utcnow()
-    batch.issues_json = issues
-    stats = _summarize_batch_stats(txs, issues)
-    for k, v in stats.items():
-        setattr(batch, k, v)
-
-    for row in txs:
-        db.add(
-            PPATTransaction(
-                batch_id=batch.id,
-                ppat_id=ppat.id,
-                period_year=batch.period_year,
-                period_month=batch.period_month,
-                version_no=1,
-                is_active_version=True,
-                row_no=row["row_no"],
-                no_akta=row["no_akta"],
-                tgl_akta=row["tgl_akta"],
-                jenis_transaksi=row["jenis_transaksi"],
-                jenis_transaksi_code=row["jenis_transaksi_code"],
-                penjual_nama=row["penjual_nama"],
-                penjual_npwp_nik=row["penjual_npwp_nik"],
-                penjual_alamat=row["penjual_alamat"],
-                penjual_desa_kel=row["penjual_desa_kel"],
-                penjual_kec=row["penjual_kec"],
-                pembeli_nama=row["pembeli_nama"],
-                pembeli_npwp_nik=row["pembeli_npwp_nik"],
-                pembeli_alamat=row["pembeli_alamat"],
-                pembeli_desa_kel=row["pembeli_desa_kel"],
-                pembeli_kec=row["pembeli_kec"],
-                objek_alamat=row["objek_alamat"],
-                objek_desa_kel=row["objek_desa_kel"],
-                objek_kec=row["objek_kec"],
-                luas_tanah_m2=row["luas_tanah_m2"],
-                luas_bangunan_m2=row["luas_bangunan_m2"],
-                nop=row["nop"],
-                njop_tanah=row["njop_tanah"],
-                njop_bangunan=row["njop_bangunan"],
-                total_njop=row["total_njop"],
-                nilai_pengalihan=row["nilai_pengalihan"],
-                ntpn=row["ntpn"],
-                tgl_penyetoran=row["tgl_penyetoran"],
-                jumlah_setoran=row["jumlah_setoran"],
-                keterangan=row["keterangan"],
-                tax_ratio_pct=row["tax_ratio_pct"],
-                flag_below_njop=row["flag_below_njop"],
-                flag_missing_ntpn=row["flag_missing_ntpn"],
-                flag_tax_rate_mismatch=row["flag_tax_rate_mismatch"],
-                flag_out_of_period=row["flag_out_of_period"],
-                has_anomaly=row["has_anomaly"],
+        for row in txs:
+            db.add(
+                PPATTransaction(
+                    batch_id=batch.id,
+                    ppat_id=ppat.id,
+                    period_year=batch.period_year,
+                    period_month=batch.period_month,
+                    version_no=1,
+                    is_active_version=True,
+                    row_no=row["row_no"],
+                    no_akta=row["no_akta"],
+                    tgl_akta=row["tgl_akta"],
+                    jenis_transaksi=row["jenis_transaksi"],
+                    jenis_transaksi_code=row["jenis_transaksi_code"],
+                    penjual_nama=row["penjual_nama"],
+                    penjual_npwp_nik=row["penjual_npwp_nik"],
+                    penjual_alamat=row["penjual_alamat"],
+                    penjual_desa_kel=row["penjual_desa_kel"],
+                    penjual_kec=row["penjual_kec"],
+                    pembeli_nama=row["pembeli_nama"],
+                    pembeli_npwp_nik=row["pembeli_npwp_nik"],
+                    pembeli_alamat=row["pembeli_alamat"],
+                    pembeli_desa_kel=row["pembeli_desa_kel"],
+                    pembeli_kec=row["pembeli_kec"],
+                    objek_alamat=row["objek_alamat"],
+                    objek_desa_kel=row["objek_desa_kel"],
+                    objek_kec=row["objek_kec"],
+                    luas_tanah_m2=row["luas_tanah_m2"],
+                    luas_bangunan_m2=row["luas_bangunan_m2"],
+                    nop=row["nop"],
+                    njop_tanah=row["njop_tanah"],
+                    njop_bangunan=row["njop_bangunan"],
+                    total_njop=row["total_njop"],
+                    nilai_pengalihan=row["nilai_pengalihan"],
+                    ntpn=row["ntpn"],
+                    tgl_penyetoran=row["tgl_penyetoran"],
+                    jumlah_setoran=row["jumlah_setoran"],
+                    keterangan=row["keterangan"],
+                    tax_ratio_pct=row["tax_ratio_pct"],
+                    flag_below_njop=row["flag_below_njop"],
+                    flag_missing_ntpn=row["flag_missing_ntpn"],
+                    flag_tax_rate_mismatch=row["flag_tax_rate_mismatch"],
+                    flag_out_of_period=row["flag_out_of_period"],
+                    has_anomaly=row["has_anomaly"],
+                )
             )
-        )
 
-    notes = []
-    if replaced:
-        notes.append("menggantikan laporan sebelumnya")
-    if is_new_ppat:
-        notes.append("PPAT Baru -> Belum Di-assign")
-    suffix = f" [{'; '.join(notes)}]" if notes else ""
-    record_audit(
-        db,
-        user,
-        "UPLOAD_COMMIT",
-        "REPORT_BATCH",
-        str(batch.id),
-        f"Publikasi laporan {month_label(batch.period_month)} {batch.period_year} — {ppat.nama_notaris} ({batch.total_rows} akta){suffix}",
-        get_client_ip(request),
-    )
-    db.commit()
+        notes = []
+        if replaced:
+            notes.append("menggantikan laporan sebelumnya")
+        if is_new_ppat:
+            notes.append("PPAT Baru -> Belum Di-assign")
+        suffix = f" [{'; '.join(notes)}]" if notes else ""
+        record_audit(
+            db,
+            user,
+            "UPLOAD_COMMIT",
+            "REPORT_BATCH",
+            str(batch.id),
+            f"Publikasi laporan {month_label(batch.period_month)} {batch.period_year} — {ppat.nama_notaris} ({batch.total_rows} akta){suffix}",
+            get_client_ip(request),
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Terjadi konflik penyimpanan karena laporan PPAT untuk periode ini sedang diproses bersamaan. Silakan muat ulang dan coba kembali.",
+        )
 
     # Clean up replaced raw files from disk after successful commit
     raw_dir = settings.raw_upload_path
@@ -493,6 +560,7 @@ def cancel_upload(
     if user.role == "PELAYANAN" and batch.uploaded_by != user.id:
         raise HTTPException(status_code=403, detail="Tidak berwenang membatalkan staging milik pegawai lain.")
     batch.status = "CANCELLED"
+    stored_path = batch.stored_path
     record_audit(
         db,
         user,
@@ -503,4 +571,5 @@ def cancel_upload(
         get_client_ip(request),
     )
     db.commit()
+    _remove_raw_file_if_unreferenced(db, stored_path)
     return {"ok": True}

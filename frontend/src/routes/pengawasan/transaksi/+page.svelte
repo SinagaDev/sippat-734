@@ -16,6 +16,7 @@
 	import { appService } from '$lib/api/store.svelte';
 	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
+		availableYears,
 		formatArea,
 		formatCompactIDR,
 		formatIDR,
@@ -24,11 +25,18 @@
 		MONTH_NAMES_ID,
 		monthLabel
 	} from '$lib/format';
-	import type { DashboardFilter, JenisTransaksiCode, PPATTransaction } from '$lib/types';
+	import { onMount } from 'svelte';
+	import type {
+		DashboardFilter,
+		JenisTransaksiCode,
+		PPATTransaction,
+		TransactionListResponse
+	} from '$lib/types';
 
 	const isPkd = $derived(appService.currentUser?.role === 'PKD');
 
-	let filterYear = $state(Number(page.url.searchParams.get('year') || 2026));
+	let filterYear = $state(Number(page.url.searchParams.get('year')) || new Date().getFullYear());
+	const yearOptions = $derived(availableYears(appService.db.batches, filterYear));
 	let filterMonth = $state<number | null>(
 		page.url.searchParams.get('month') ? Number(page.url.searchParams.get('month')) : null
 	);
@@ -70,39 +78,94 @@
 			: []
 	);
 
-	// Full scoped dataset fed into TanStack Table core for deterministic multi-column sorting & paging
-	const allMatchingRows = $derived(
-		appService.currentUser
-			? appService.queryTransactions(activeFilter, {
-					page: 1,
-					pageSize: 50_000,
-					sortBy: 'tgl_akta',
-					sortDir: 'desc'
-				})
-			: {
-					items: [],
-					total: 0,
-					page: 1,
-					page_size: 20,
-					sum_nilai_pengalihan: 0,
-					sum_total_njop: 0,
-					sum_setoran: 0
-				}
-	);
-
 	const sort = page.url.searchParams.get('sort');
-	let sorting = $state<SortingState>([{
-		id: sort === 'nilai' ? 'nilai_pengalihan' : sort === 'setoran' ? 'jumlah_setoran' : 'tgl_akta',
-		desc: true
-	}]);
+	let sorting = $state<SortingState>([
+		{
+			id: sort === 'nilai' ? 'nilai_pengalihan' : sort === 'setoran' ? 'jumlah_setoran' : 'tgl_akta',
+			desc: true
+		}
+	]);
 	let pageIndex = $state(0);
 	let pageSize = $state(15);
+
+	const emptyTxResponse: TransactionListResponse = {
+		items: [],
+		total: 0,
+		page: 1,
+		page_size: 15,
+		sum_nilai_pengalihan: 0,
+		sum_total_njop: 0,
+		sum_setoran: 0
+	};
+	let liveTxResponse = $state<TransactionListResponse>(emptyTxResponse);
+	let txFetchSeq = 0;
+
+	onMount(() => {
+		if (appService.isLiveApi && appService.currentUser) {
+			appService.hydrateFromBackend();
+		}
+	});
 
 	$effect(() => {
 		// Reset to first page whenever filter changes
 		void activeFilter;
 		pageIndex = 0;
 	});
+
+	$effect(() => {
+		if (!appService.isLiveApi || !appService.currentUser) return;
+		const f = {
+			...activeFilter,
+			section_ids: activeFilter.section_ids ? [...activeFilter.section_ids] : undefined
+		};
+		const rawSortId = sorting[0]?.id ?? 'tgl_akta';
+		const sortBy = (
+			[
+				'tgl_akta',
+				'nilai_pengalihan',
+				'total_njop',
+				'jumlah_setoran',
+				'no_akta',
+				'ppat_nama',
+				'status'
+			].includes(rawSortId)
+				? rawSortId
+				: 'tgl_akta'
+		) as
+			| 'tgl_akta'
+			| 'nilai_pengalihan'
+			| 'total_njop'
+			| 'jumlah_setoran'
+			| 'no_akta'
+			| 'ppat_nama'
+			| 'status';
+		const sortDir = sorting[0]?.desc === false ? 'asc' : 'desc';
+		const pg = pageIndex + 1;
+		const sz = pageSize;
+		const seq = ++txFetchSeq;
+
+		appService
+			.fetchTransactions(f, { page: pg, pageSize: sz, sortBy, sortDir })
+			.then((res) => {
+				if (seq !== txFetchSeq) return;
+				liveTxResponse = res;
+			})
+			.catch(() => null);
+	});
+
+	// In live mode, rows are paginated & sorted in SQL; in mock mode, full scoped dataset is sorted by TanStack Table
+	const allMatchingRows = $derived<TransactionListResponse>(
+		!appService.currentUser
+			? emptyTxResponse
+			: appService.isLiveApi
+				? liveTxResponse
+				: appService.queryTransactions(activeFilter, {
+						page: 1,
+						pageSize: 50_000,
+						sortBy: 'tgl_akta',
+						sortDir: 'desc'
+					})
+	);
 
 	const columns: ColumnDef<PPATTransaction>[] = [
 		{ id: 'tgl_akta', accessorKey: 'tgl_akta', header: 'Tgl & No. Akta' },
@@ -121,6 +184,8 @@
 	}
 
 	const tableView = $derived.by(() => {
+		const isServerPaged = appService.isLiveApi;
+		const serverPageCount = Math.max(1, Math.ceil(allMatchingRows.total / pageSize));
 		const state: Partial<TableState> = {
 			sorting,
 			pagination: { pageIndex, pageSize }
@@ -130,6 +195,9 @@
 			data: allMatchingRows.items,
 			columns,
 			state: state as TableState,
+			manualPagination: isServerPaged,
+			manualSorting: isServerPaged,
+			pageCount: isServerPaged ? serverPageCount : undefined,
 			onStateChange: () => {},
 			renderFallbackValue: '—',
 			onSortingChange: (u) => {
@@ -141,12 +209,19 @@
 				pageSize = next.pageSize;
 			},
 			getCoreRowModel: getCoreRowModel(),
-			getSortedRowModel: getSortedRowModel(),
-			getPaginationRowModel: getPaginationRowModel()
+			...(isServerPaged
+				? {}
+				: {
+						getSortedRowModel: getSortedRowModel(),
+						getPaginationRowModel: getPaginationRowModel()
+					})
 		});
 
 		table.setOptions((prev) => ({
 			...prev,
+			manualPagination: isServerPaged,
+			manualSorting: isServerPaged,
+			pageCount: isServerPaged ? serverPageCount : undefined,
 			state: {
 				...prev.state,
 				sorting,
@@ -156,7 +231,7 @@
 
 		return {
 			rows: table.getRowModel().rows.map((r) => r.original),
-			pageCount: table.getPageCount()
+			pageCount: isServerPaged ? serverPageCount : table.getPageCount()
 		};
 	});
 
@@ -245,8 +320,9 @@
 	/>
 
 	<select class="control-select num" bind:value={filterYear} aria-label="Tahun">
-		<option value={2026}>2026</option>
-		<option value={2025}>2025</option>
+		{#each yearOptions as yr (yr)}
+			<option value={yr}>{yr}</option>
+		{/each}
 	</select>
 
 	<select

@@ -127,6 +127,7 @@ class UploadRemapRequest(BaseModel):
     nama_notaris: str | None = None
     period_month: int | None = Field(default=None, ge=1, le=12)
     period_year: int | None = Field(default=None, ge=2000, le=2100)
+    data_start_row: int | None = Field(default=None, ge=2, le=100)
     column_overrides: dict[str, int | None] | None = None
 
 

@@ -11,6 +11,7 @@ from typing import Any
 
 import openpyxl
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.datetime import from_excel
 from rapidfuzz import fuzz
 
 from .config import settings
@@ -195,20 +196,58 @@ def parse_number_id(raw: Any) -> float | None:
         return None
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def sanitize_spreadsheet_text(val: Any) -> str:
+    if val is None:
+        return ""
+    s = str(val)
+    stripped = s.lstrip(" \t\r\n")
+    if stripped and stripped[0] in _FORMULA_PREFIXES:
+        return f"'{s}"
+    return s
+
+
 def parse_date_iso(raw: Any) -> str | None:
     if raw is None or raw == "":
         return None
-    if isinstance(raw, (datetime, date)):
-        return f"{raw.year:04d}-{raw.month:02d}-{raw.day:02d}"
+    if isinstance(raw, datetime):
+        return raw.date().isoformat()
+    if isinstance(raw, date):
+        return raw.isoformat()
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and 20000 < raw < 80000:
+        try:
+            dt = from_excel(raw)
+            if isinstance(dt, datetime):
+                return dt.date().isoformat()
+            if isinstance(dt, date):
+                return dt.isoformat()
+        except (ValueError, OverflowError, TypeError):
+            return None
     s = str(raw).strip()
     if not s:
         return None
-    m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s|$|T)", s)
     if m_iso:
-        return f"{m_iso.group(1)}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
+        try:
+            return date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).isoformat()
+        except ValueError:
+            return None
     m_dmy = re.match(r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$", s)
     if m_dmy:
-        return f"{m_dmy.group(3)}-{int(m_dmy.group(2)):02d}-{int(m_dmy.group(1)):02d}"
+        try:
+            return date(int(m_dmy.group(3)), int(m_dmy.group(2)), int(m_dmy.group(1))).isoformat()
+        except ValueError:
+            return None
+    m_named = re.match(r"^(\d{1,2})[\s/.\-]+([A-Za-z]+)[\s/.\-]+(\d{4})$", s)
+    if m_named:
+        month_num = MONTH_MAP.get(m_named.group(2).lower())
+        if month_num:
+            try:
+                return date(int(m_named.group(3)), month_num, int(m_named.group(1))).isoformat()
+            except ValueError:
+                return None
     return None
 
 
@@ -327,6 +366,7 @@ def detect_metadata(grid: list[list[Any]]) -> tuple[str, str, int, int]:
 def detect_columns_and_start(
     grid: list[list[Any]],
     aliases: dict[str, list[str]],
+    default_data_start_row: int = 8,
 ) -> tuple[int, str, list[dict[str, Any]], list[dict[str, Any]]]:
     row5 = grid[4] if len(grid) > 4 else []
     row6 = grid[5] if len(grid) > 5 else []
@@ -339,7 +379,9 @@ def detect_columns_and_start(
         and str(row7[26] or "").strip() == "(31)"
     )
 
-    header_top_idx, header_sub_idx, data_start_row = 4, 5, 8
+    cfg_start = max(2, int(default_data_start_row or 8))
+    header_top_idx, header_sub_idx = 4, 5
+    data_start_row = cfg_start
     if not is_standard:
         for r in range(min(14, len(grid))):
             joined = " | ".join(str(v or "").upper() for v in grid[r])
@@ -348,7 +390,8 @@ def detect_columns_and_start(
                 nxt = " | ".join(str(v or "").upper() for v in (grid[r + 1] if r + 1 < len(grid) else []))
                 header_sub_idx = r + 1 if ("NAMA" in nxt or "NTPN" in nxt) else r
                 idx_marker = str(grid[header_sub_idx + 1][0] or "").strip() if header_sub_idx + 1 < len(grid) and grid[header_sub_idx + 1] else ""
-                data_start_row = header_sub_idx + 3 if idx_marker.startswith("(") else header_sub_idx + 2
+                auto_start = header_sub_idx + 3 if idx_marker.startswith("(") else header_sub_idx + 2
+                data_start_row = max(auto_start, cfg_start) if cfg_start != 8 else auto_start
                 break
 
     top_row = row5 if is_standard else (grid[header_top_idx] if header_top_idx < len(grid) else [])
@@ -480,15 +523,18 @@ def extract_rows_with_mapping(
                 "message": "NIK Notaris pada header laporan kosong.",
             }
         )
-    elif len(nik_notaris.strip()) != 16:
+    elif not re.fullmatch(r"\d{16}", nik_notaris.strip()):
         issues.append(
             {
                 "row_no": 0,
                 "excel_row": 2,
                 "field": "nik_notaris",
-                "severity": "WARNING",
-                "code": "NIK_LENGTH",
-                "message": f"Panjang NIK Notaris ({len(nik_notaris)} karakter) tidak 16 digit.",
+                "severity": "ERROR",
+                "code": "INVALID_NIK_NOTARIS",
+                "message": (
+                    f'NIK Notaris "{nik_notaris.strip()}" tidak valid ({len(nik_notaris.strip())} karakter). '
+                    "Wajib tepat 16 digit angka — perbaiki di kolom NIK Notaris sebelum menyimpan."
+                ),
             }
         )
 
@@ -652,11 +698,14 @@ def parse_workbook_bytes(
     pph_rate_pct: float,
     pph_tolerance_pct: float,
     ntpn_exempt_codes: list[str],
+    default_data_start_row: int = 8,
 ) -> dict[str, Any]:
     guard_excel_zip_bomb(data)
     sheet_name, grid = load_resolved_grid(data, preferred_sheet)
     nama, nik, month, year = detect_metadata(grid)
-    data_start_row, mapping_mode, mappings, available_cols = detect_columns_and_start(grid, aliases)
+    data_start_row, mapping_mode, mappings, available_cols = detect_columns_and_start(
+        grid, aliases, default_data_start_row=default_data_start_row
+    )
     txs, issues = extract_rows_with_mapping(
         grid=grid,
         data_start_row=data_start_row,
@@ -684,19 +733,34 @@ def parse_workbook_bytes(
     }
 
 
-def build_raw_excel_bytes(
+_INVALID_SHEET_CHARS_RE = re.compile(r"[:\\/?*\[\]\x00-\x1f]")
+
+
+def make_excel_sheet_title(raw_name: str, used_lower: set[str]) -> str:
+    cleaned = _INVALID_SHEET_CHARS_RE.sub(" ", (raw_name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" '") or "PPAT"
+    base = cleaned[:31].rstrip(" '") or "PPAT"
+    candidate = base
+    seq = 2
+    while candidate.casefold() in used_lower:
+        suffix = f" ({seq})"
+        prefix = base[: 31 - len(suffix)].rstrip(" '") or "PPAT"
+        candidate = f"{prefix}{suffix}"
+        seq += 1
+    used_lower.add(candidate.casefold())
+    return candidate
+
+
+def _populate_pmk_sheet(
+    ws: Any,
     nama_notaris: str,
     nik_notaris: str,
     period_month: int | None,
     period_year: int,
     rows: list[dict[str, Any]],
-) -> bytes:
-    """Generate exact PMK 261/PMK.03/2016 Format sheet (.xlsx, columns A..AA)."""
+) -> None:
+    """Populate a worksheet with the exact PMK 261/PMK.03/2016 Format layout (columns A..AA)."""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Format"
 
     thin = Side(style="thin", color="8FA3BD")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -792,13 +856,33 @@ def build_raw_excel_bytes(
 
     for idx, r in enumerate(rows, start=1):
         row_vals = [
-            idx, r["no_akta"], r["tgl_akta"], r["jenis_transaksi"],
-            r["penjual_nama"], r["penjual_npwp_nik"] or "", r["penjual_alamat"] or "", r["penjual_desa_kel"] or "", r["penjual_kec"] or "",
-            r["pembeli_nama"], r["pembeli_npwp_nik"] or "", r["pembeli_alamat"] or "", r["pembeli_desa_kel"] or "", r["pembeli_kec"] or "",
-            r["objek_alamat"] or "", r["objek_desa_kel"] or "", r["objek_kec"] or "",
-            r["luas_tanah_m2"], r["luas_bangunan_m2"], r["nop"] or "",
-            r["njop_tanah"], r["njop_bangunan"], r["nilai_pengalihan"],
-            r["ntpn"] or "", r["tgl_penyetoran"] or "", r["jumlah_setoran"], r["keterangan"] or "",
+            idx,
+            sanitize_spreadsheet_text(r["no_akta"]),
+            sanitize_spreadsheet_text(r["tgl_akta"]),
+            sanitize_spreadsheet_text(r["jenis_transaksi"]),
+            sanitize_spreadsheet_text(r["penjual_nama"]),
+            sanitize_spreadsheet_text(r["penjual_npwp_nik"] or ""),
+            sanitize_spreadsheet_text(r["penjual_alamat"] or ""),
+            sanitize_spreadsheet_text(r["penjual_desa_kel"] or ""),
+            sanitize_spreadsheet_text(r["penjual_kec"] or ""),
+            sanitize_spreadsheet_text(r["pembeli_nama"]),
+            sanitize_spreadsheet_text(r["pembeli_npwp_nik"] or ""),
+            sanitize_spreadsheet_text(r["pembeli_alamat"] or ""),
+            sanitize_spreadsheet_text(r["pembeli_desa_kel"] or ""),
+            sanitize_spreadsheet_text(r["pembeli_kec"] or ""),
+            sanitize_spreadsheet_text(r["objek_alamat"] or ""),
+            sanitize_spreadsheet_text(r["objek_desa_kel"] or ""),
+            sanitize_spreadsheet_text(r["objek_kec"] or ""),
+            r["luas_tanah_m2"],
+            r["luas_bangunan_m2"],
+            sanitize_spreadsheet_text(r["nop"] or ""),
+            r["njop_tanah"],
+            r["njop_bangunan"],
+            r["nilai_pengalihan"],
+            sanitize_spreadsheet_text(r["ntpn"] or ""),
+            sanitize_spreadsheet_text(r["tgl_penyetoran"] or ""),
+            r["jumlah_setoran"],
+            sanitize_spreadsheet_text(r["keterangan"] or ""),
         ]
         ws.append(row_vals)
         excel_row = 7 + idx
@@ -834,6 +918,48 @@ def build_raw_excel_bytes(
     ws.freeze_panes = "A8"
     ws.auto_filter.ref = "A7:AA7"
 
+
+def build_raw_excel_bytes(
+    nama_notaris: str,
+    nik_notaris: str,
+    period_month: int | None,
+    period_year: int,
+    rows: list[dict[str, Any]],
+) -> bytes:
+    """Generate single-sheet PMK 261/PMK.03/2016 workbook (sheet 'Format')."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Format"
+    _populate_pmk_sheet(ws, nama_notaris, nik_notaris, period_month, period_year, rows)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_ppat_sheets_excel_bytes(
+    sheets: list[dict[str, Any]],
+    period_month: int | None,
+    period_year: int,
+) -> bytes:
+    """Generate multi-sheet PMK 261/PMK.03/2016 workbook split into one sheet per PPAT."""
+    wb = openpyxl.Workbook()
+    if not sheets:
+        ws = wb.active
+        ws.title = "Format"
+        _populate_pmk_sheet(ws, "-", "-", period_month, period_year, [])
+    else:
+        used_titles: set[str] = set()
+        for idx, item in enumerate(sheets):
+            ws = wb.active if idx == 0 else wb.create_sheet()
+            ws.title = make_excel_sheet_title(str(item.get("nama_notaris") or "PPAT"), used_titles)
+            _populate_pmk_sheet(
+                ws=ws,
+                nama_notaris=str(item.get("nama_notaris") or "-"),
+                nik_notaris=str(item.get("nik_notaris") or "-"),
+                period_month=period_month,
+                period_year=period_year,
+                rows=list(item.get("rows") or []),
+            )
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

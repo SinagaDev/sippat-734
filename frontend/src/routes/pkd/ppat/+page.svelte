@@ -473,6 +473,12 @@
 			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 4px;">Ubah Master PPAT</h2>
 			<div class="panel-meta mono-id" style="margin-bottom: 16px;">NIK {editPpat.nik_notaris}</div>
 
+			{#if errorMsg}
+				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
+					{errorMsg}
+				</div>
+			{/if}
+
 			<form onsubmit={submitEditPpat} style="display: grid; gap: 16px;">
 				<div class="form-field">
 					<label for="ed-nama">Nama lengkap PPAT / Notaris</label>

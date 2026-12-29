@@ -25,22 +25,24 @@ def _ensure_frozen_env(root: Path) -> None:
     env_file = root / ".env"
     if env_file.exists():
         return
-    # auto = detect/start XAMPP MySQL & create db sippat734 automatically; fallback to SQLite if unavailable.
+    # Explicit MySQL XAMPP by default in production so data never splits into SQLite silently.
     env_file.write_text(
         "\n".join(
             [
                 "APP_ENV=production",
-                f"APP_SECRET_KEY={os.urandom(24).hex()}",
+                f"APP_SECRET_KEY={os.urandom(32).hex()}",
                 "HOST=0.0.0.0",
                 "PORT=8000",
-                "DATABASE_URL=auto",
-                "# DATABASE_URL=mysql+pymysql://root:@127.0.0.1:3306/sippat734?charset=utf8mb4",
+                "DATABASE_URL=mysql+pymysql://root:@127.0.0.1:3306/sippat734?charset=utf8mb4",
+                "# Ganti user/password di atas setelah membuat user khusus (mis. sippat_app) di phpMyAdmin.",
+                "# Jika XAMPP terpasang di drive selain C:, isi: XAMPP_DIR=D:\\xampp",
                 "# DATABASE_URL=sqlite:///./data/sippat734.db",
                 "RAW_UPLOAD_DIR=./data/raw_uploads",
                 "COOKIE_SECURE=false",
                 "COOKIE_SAMESITE=lax",
                 "SEED_DEMO_DATA=false",
-                "SEED_SAMPLE_PASSWORD=batulicin734",
+                "# Kosongkan SEED_SAMPLE_PASSWORD agar password acak dibuat otomatis ke data/initial-credentials.txt",
+                "SEED_SAMPLE_PASSWORD=",
                 "",
             ]
         ),
@@ -74,8 +76,9 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 10
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
+    XAMPP_DIR: str = ""
     SEED_DEMO_DATA: bool = False
-    SEED_SAMPLE_PASSWORD: str = "batulicin734"
+    SEED_SAMPLE_PASSWORD: str = ""
 
     @property
     def raw_upload_path(self) -> Path:
@@ -94,6 +97,7 @@ class Settings(BaseSettings):
         if meipass:
             candidates.append(Path(meipass) / "static_web")
         candidates.append(BACKEND_ROOT / "static_web")
+        candidates.append(BACKEND_ROOT.parent / "frontend" / "build-static")
         for c in candidates:
             if (c / "index.html").is_file():
                 return c.resolve()

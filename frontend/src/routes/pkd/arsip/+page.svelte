@@ -4,12 +4,14 @@
 	import { readSections, detailUrl } from '$lib/dashboard';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
-	import { formatBytes, formatDateTimeID, formatIDR, formatInt, monthLabel } from '$lib/format';
+	import { availableYears, formatBytes, formatDateTimeID, formatIDR, formatInt, monthLabel } from '$lib/format';
 	import type { ReportBatch } from '$lib/types';
 
 	let search = $state('');
 	let sectionFilter = $state<SectionKey[]>(readSections(page.url.searchParams));
+	let exportYear = $state(new Date().getFullYear());
 	let feedback = $state('');
+	const yearOptions = $derived(availableYears(appService.db.batches, exportYear));
 
 	const batches = $derived(
 		appService.currentUser
@@ -50,14 +52,19 @@
 		<p class="title-sub">Unduh berkas Excel asli dan periksa checksum SHA-256.</p>
 	</div>
 	<div class="title-actions">
-		<a href={detailUrl({ year: 2026, month: null, section_ids: sectionFilter })} class="btn">Filter transaksi</a>
+		<select class="control-select num" bind:value={exportYear} aria-label="Tahun arsip dan ekspor">
+			{#each yearOptions as yr (yr)}
+				<option value={yr}>Tahun {yr}</option>
+			{/each}
+		</select>
+		<a href={detailUrl({ year: exportYear, month: null, section_ids: sectionFilter })} class="btn">Filter transaksi</a>
 		<button
 			type="button"
 			class="btn btn-primary"
 			onclick={async () => {
 				try {
-					const n = await appService.exportScopedTransactions({ year: 2026, month: null, section_ids: sectionFilter }, 'xlsx');
-					feedback = `Download selesai: ${formatInt(n)} baris transaksi tahun 2026 (.xlsx).`;
+					const n = await appService.exportScopedTransactions({ year: exportYear, month: null, section_ids: sectionFilter }, 'xlsx');
+					feedback = `Download selesai: ${formatInt(n)} baris transaksi tahun ${exportYear} (.xlsx).`;
 					setTimeout(() => (feedback = ''), 4500);
 				} catch (err) {
 					feedback = '';
@@ -65,7 +72,7 @@
 				}
 			}}
 		>
-			Ekspor Excel 2026
+			Ekspor Excel {exportYear}
 		</button>
 	</div>
 </div>

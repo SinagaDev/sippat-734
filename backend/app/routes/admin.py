@@ -2,6 +2,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
@@ -53,6 +54,14 @@ def list_ppat(
     return serialize_ppats_with_metrics(db, ppats)
 
 
+def _commit_or_409(db: Session, detail: str) -> None:
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=detail)
+
+
 @router.post("/ppat", status_code=status.HTTP_201_CREATED)
 def create_ppat(
     payload: PPATCreateRequest,
@@ -100,7 +109,7 @@ def create_ppat(
         )
 
     record_audit(db, user, "PPAT_CREATE", "PPAT_MASTER", str(ppat.id), f'Tambah Master PPAT "{ppat.nama_notaris}" (NIK {clean_nik})', get_client_ip(request))
-    db.commit()
+    _commit_or_409(db, f"NIK Notaris {clean_nik} sudah terdaftar di Master Data PPAT.")
     loaded = db.scalar(select(PPATMaster).options(joinedload(PPATMaster.assigned_section)).where(PPATMaster.id == ppat.id))
     assert loaded is not None
     return serialize_ppats_with_metrics(db, [loaded])[0]
@@ -114,14 +123,31 @@ def update_ppat(
     user: User = Depends(require_roles("PKD")),
     db: Session = Depends(get_db),
 ):
-    ppat = db.get(PPATMaster, ppat_id)
+    ppat = db.scalar(select(PPATMaster).options(joinedload(PPATMaster.assigned_section)).where(PPATMaster.id == ppat_id))
     if not ppat:
         raise HTTPException(status_code=404, detail="Data PPAT tidak ditemukan.")
+    if payload.status == "ASSIGNED" and ppat.assigned_section_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Pilih Seksi Pengawasan terlebih dahulu melalui menu Tugaskan Seksi sebelum mengaktifkan status ASSIGNED.",
+        )
     if payload.nama_notaris is not None and payload.nama_notaris.strip():
         ppat.nama_notaris = payload.nama_notaris.strip()
     if payload.wilayah_kerja is not None:
         ppat.wilayah_kerja = payload.wilayah_kerja.strip()
     if payload.status is not None:
+        if payload.status == "UNASSIGNED" and ppat.assigned_section_id is not None:
+            prev_id = ppat.assigned_section_id
+            ppat.assigned_section_id = None
+            db.add(
+                PPATAssignmentHistory(
+                    ppat_id=ppat.id,
+                    from_section_id=prev_id,
+                    to_section_id=None,
+                    assigned_by=user.id,
+                    reason="Status diubah ke Belum Ditugaskan oleh Seksi PKD",
+                )
+            )
         ppat.status = payload.status
     record_audit(db, user, "PPAT_UPDATE", "PPAT_MASTER", str(ppat.id), f'Perbarui Master PPAT "{ppat.nama_notaris}" ({ppat.status})', get_client_ip(request))
     db.commit()
@@ -144,11 +170,12 @@ def _apply_assignment(db: Session, user: User, ppat_ids: list[int], section_id: 
         prev_id = ppat.assigned_section_id
         prev_name = ppat.assigned_section.name if ppat.assigned_section else "Belum Di-assign"
         new_id = target_sec.id if target_sec else None
-        if prev_id == new_id:
+        expected_status = "ASSIGNED" if target_sec else "UNASSIGNED"
+        if prev_id == new_id and (ppat.status == "INACTIVE" or ppat.status == expected_status):
             continue
         ppat.assigned_section_id = new_id
         if ppat.status != "INACTIVE":
-            ppat.status = "ASSIGNED" if target_sec else "UNASSIGNED"
+            ppat.status = expected_status
         db.add(
             PPATAssignmentHistory(
                 ppat_id=ppat.id,
@@ -233,7 +260,7 @@ def create_section(
     db.add(sec)
     db.flush()
     record_audit(db, user, "SECTION_CREATE", "SECTION", str(sec.id), f'Tambah seksi baru "{sec.name}"', get_client_ip(request))
-    db.commit()
+    _commit_or_409(db, f"Kode seksi {code} sudah digunakan.")
     return serialize_section(sec)
 
 
@@ -248,12 +275,16 @@ def update_section(
     sec = db.get(Section, section_id)
     if not sec:
         raise HTTPException(status_code=404, detail="Seksi tidak ditemukan.")
-    sec.code = re.sub(r"\s+", "_", payload.code.strip().upper())
+    new_code = re.sub(r"\s+", "_", payload.code.strip().upper())
+    dup_sec = db.scalar(select(Section).where(Section.code == new_code, Section.id != section_id))
+    if dup_sec:
+        raise HTTPException(status_code=409, detail=f"Kode seksi {new_code} sudah digunakan oleh seksi lain.")
+    sec.code = new_code
     sec.name = payload.name.strip()
     sec.section_type = payload.section_type
     sec.is_active = payload.is_active
     record_audit(db, user, "SECTION_UPDATE", "SECTION", str(sec.id), f'Perbarui seksi "{sec.name}"', get_client_ip(request))
-    db.commit()
+    _commit_or_409(db, f"Kode seksi {new_code} sudah digunakan.")
     return serialize_section(sec)
 
 
@@ -272,8 +303,11 @@ def create_user(
     db: Session = Depends(get_db),
 ):
     uname = payload.username.strip().lower()
+    clean_nip = payload.nip.strip() or None
     if db.scalar(select(User).where(User.username == uname)):
         raise HTTPException(status_code=409, detail=f'Username "{uname}" sudah terdaftar.')
+    if clean_nip and db.scalar(select(User).where(User.nip == clean_nip)):
+        raise HTTPException(status_code=409, detail=f'NIP "{clean_nip}" sudah digunakan akun pegawai lain.')
     if payload.role == "PENGAWASAN" and not payload.section_id:
         raise HTTPException(status_code=400, detail="Pegawai berperan PENGAWASAN wajib ditempatkan pada Seksi Pengawasan.")
     if not payload.password or len(payload.password.strip()) < 6:
@@ -282,7 +316,7 @@ def create_user(
     new_user = User(
         username=uname,
         full_name=payload.full_name.strip(),
-        nip=payload.nip.strip() or None,
+        nip=clean_nip,
         password_hash=hash_password(payload.password.strip()),
         role=payload.role,
         section_id=payload.section_id,
@@ -291,7 +325,7 @@ def create_user(
     db.add(new_user)
     db.flush()
     record_audit(db, user, "USER_CREATE", "USER", str(new_user.id), f'Buat akun pegawai "{uname}" ({new_user.role})', get_client_ip(request))
-    db.commit()
+    _commit_or_409(db, f'Username "{uname}" atau NIP sudah terdaftar pada akun lain.')
     loaded = db.scalar(select(User).options(joinedload(User.section)).where(User.id == new_user.id))
     assert loaded is not None
     return serialize_user(loaded)
@@ -345,8 +379,11 @@ def update_user(
         target.password_hash = hash_password(payload.password.strip())
         pw_changed = True
 
+    clean_nip = payload.nip.strip() or None
+    if clean_nip and db.scalar(select(User).where(User.nip == clean_nip, User.id != target.id)):
+        raise HTTPException(status_code=409, detail=f'NIP "{clean_nip}" sudah digunakan akun pegawai lain.')
     target.full_name = payload.full_name.strip()
-    target.nip = payload.nip.strip() or None
+    target.nip = clean_nip
     target.role = payload.role
     target.section_id = payload.section_id
     target.is_active = payload.is_active
@@ -382,7 +419,7 @@ def update_user(
             f'Perbarui akun pegawai "{target.username}" ({target.role})',
             ip,
         )
-    db.commit()
+    _commit_or_409(db, f'NIP "{clean_nip}" sudah digunakan akun pegawai lain.')
     loaded = db.scalar(select(User).options(joinedload(User.section)).where(User.id == target.id))
     assert loaded is not None
     return serialize_user(loaded)

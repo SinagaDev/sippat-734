@@ -162,7 +162,7 @@
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
 							<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" stroke-linecap="round" stroke-linejoin="round" />
 						</svg>
-						<span>Ikhtisar lintas seksi</span>
+						<span>Dashboard</span>
 					</span>
 				</a>
 				<a

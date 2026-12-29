@@ -118,8 +118,10 @@ raw_dir = (backend_dir / "data" / "raw_uploads").resolve()
 raw_dir.mkdir(parents=True, exist_ok=True)
 
 env_text = "\n".join([
-    "APP_ENV=development",
+    "APP_ENV=production",
     f"APP_SECRET_KEY={secret}",
+    "HOST=0.0.0.0",
+    "PORT=8000",
     f"DATABASE_URL={db_url}",
     f"RAW_UPLOAD_DIR={raw_dir}",
     "MAX_UPLOAD_MB=25",
@@ -127,9 +129,9 @@ env_text = "\n".join([
     "COOKIE_SECURE=false",
     "COOKIE_SAMESITE=lax",
     "JWT_EXPIRE_HOURS=10",
-    "ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000",
+    "ALLOWED_ORIGINS=http://localhost:8000,http://127.0.0.1:8000",
     "SEED_DEMO_DATA=false",
-    "SEED_SAMPLE_PASSWORD=batulicin734",
+    "SEED_SAMPLE_PASSWORD=",
     "",
 ])
 (backend_dir / ".env").write_text(env_text, encoding="utf-8")
@@ -155,12 +157,21 @@ try {
 # Bersihkan env sementara berisi password
 Remove-Item Env:SIPPAT_DB_PASS -ErrorAction SilentlyContinue
 
-# 6. Install dependency frontend (frontend\.env sudah ditulis tanpa BOM di atas)
-Write-Host "[5/5] Menyiapkan frontend SvelteKit (npm install) ..."
+if ([string]::IsNullOrWhiteSpace($dbPass)) {
+    Write-Host "[PERINGATAN] Password MySQL kosong (default XAMPP). Untuk server produksi, buat user khusus (mis. sippat_app) dengan password kuat di phpMyAdmin." -ForegroundColor Yellow
+}
+
+# 6. Install dependency & build frontend static SPA (disajikan langsung oleh FastAPI di port 8000)
+Write-Host "[5/5] Menyiapkan frontend SvelteKit (npm install & build-static) ..."
 Push-Location $FrontendDir
 try {
     npm install
     if ($LASTEXITCODE -ne 0) { Fail "Gagal menjalankan npm install di folder frontend." }
+    $env:PUBLIC_API_MODE = "live"
+    $env:PUBLIC_API_BASE_URL = "/api/v1"
+    $env:SVELTE_ADAPTER = "static"
+    npm run build
+    if ($LASTEXITCODE -ne 0) { Fail "Gagal membangun frontend static SPA." }
 } finally {
     Pop-Location
 }
@@ -170,6 +181,9 @@ Write-Host "=====================================================" -ForegroundCo
 Write-Host "  SETUP SELESAI!" -ForegroundColor Green
 Write-Host "=====================================================" -ForegroundColor Green
 Write-Host "1. Database MySQL '$dbName' sudah aktif & bisa dilihat di phpMyAdmin."
-Write-Host "2. Jalankan aplikasi dengan double-click: start-local.bat"
-Write-Host "3. Akun simulasi (password: batulicin734): pkd, pelayanan, pengawasan1, pengawasan2, pengawasan3"
+Write-Host "2. Kredensial awal acak tersimpan di: backend\data\initial-credentials.txt"
+Write-Host "   (Segera ubah password semua akun di menu PKD, lalu HAPUS file tersebut.)"
+Write-Host "3. Untuk produksi LAN otomatis saat boot, jalankan sebagai Administrator:"
+Write-Host "   powershell -ExecutionPolicy Bypass -File .\backend\scripts\install-server-windows.ps1"
+Write-Host "4. Untuk tes cepat dari browser: .\backend\scripts\start-backend.ps1 (http://localhost:8000)"
 Write-Host ""

@@ -1,5 +1,11 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 import { colIndexToLetter, monthLabel, parseMonthInput } from './format.ts';
+
+type XLSXModule = typeof XLSXTypes;
+let xlsxPromise: Promise<XLSXModule> | null = null;
+function loadXlsx(): Promise<XLSXModule> {
+	return (xlsxPromise ??= import('xlsx'));
+}
 import type {
 	AvailableExcelColumn,
 	CanonicalFieldKey,
@@ -261,29 +267,58 @@ export function parseNumberID(raw: unknown): number | null {
 	return Number.isFinite(num) ? num : null;
 }
 
+function formatValidIsoDate(year: number, month: number, day: number): string | null {
+	if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+	if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+	const dt = new Date(Date.UTC(year, month - 1, day));
+	if (
+		dt.getUTCFullYear() !== year ||
+		dt.getUTCMonth() + 1 !== month ||
+		dt.getUTCDate() !== day
+	) {
+		return null;
+	}
+	return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function sanitizeSpreadsheetText(raw: unknown): string {
+	if (raw === null || raw === undefined) return '';
+	const s = String(raw);
+	const trimmed = s.replace(/^[\s\t\r\n]+/, '');
+	if (trimmed && ['=', '+', '-', '@'].includes(trimmed[0])) {
+		return `'${s}`;
+	}
+	return s;
+}
+
 export function parseDateISO(raw: unknown): string | null {
 	if (raw === null || raw === undefined || raw === '') return null;
 	if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-		const y = raw.getFullYear();
-		const m = String(raw.getMonth() + 1).padStart(2, '0');
-		const d = String(raw.getDate()).padStart(2, '0');
-		return `${y}-${m}-${d}`;
+		return formatValidIsoDate(raw.getFullYear(), raw.getMonth() + 1, raw.getDate());
 	}
-	if (typeof raw === 'number' && raw > 20000 && raw < 80000) {
-		const parsed = XLSX.SSF.parse_date_code(raw);
-		if (parsed) {
-			return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+	if (typeof raw === 'number' && Number.isFinite(raw) && raw > 20000 && raw < 80000) {
+		const utcMs = Math.round((raw - 25569) * 86400 * 1000);
+		const dt = new Date(utcMs);
+		if (!Number.isNaN(dt.getTime())) {
+			return formatValidIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
 		}
 	}
 	const s = String(raw).trim();
 	if (!s) return null;
-	const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+	const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s|$|T)/);
 	if (isoMatch) {
-		return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+		return formatValidIsoDate(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
 	}
 	const dmyMatch = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
 	if (dmyMatch) {
-		return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+		return formatValidIsoDate(Number(dmyMatch[3]), Number(dmyMatch[2]), Number(dmyMatch[1]));
+	}
+	const namedMatch = s.match(/^(\d{1,2})[\s/.-]+([A-Za-z]+)[\s/.-]+(\d{4})$/);
+	if (namedMatch) {
+		const m = parseMonthInput(namedMatch[2]);
+		if (m) {
+			return formatValidIsoDate(Number(namedMatch[3]), m, Number(namedMatch[1]));
+		}
 	}
 	return null;
 }
@@ -303,7 +338,7 @@ export interface ParsedExcelResult {
 	issues: ValidationIssue[];
 }
 
-function buildResolvedGrid(ws: XLSX.WorkSheet): unknown[][] {
+function buildResolvedGrid(XLSX: XLSXModule, ws: XLSXTypes.WorkSheet): unknown[][] {
 	const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, {
 		header: 1,
 		raw: true,
@@ -420,14 +455,14 @@ export function extractRowsWithMapping(params: {
 			code: 'MISSING_NIK_NOTARIS',
 			message: 'NIK Notaris pada header laporan kosong.'
 		});
-	} else if (nik_notaris.trim().length !== 16) {
+	} else if (!/^\d{16}$/.test(nik_notaris.trim())) {
 		issues.push({
 			row_no: 0,
 			excel_row: 2,
 			field: 'nik_notaris',
-			severity: 'WARNING',
-			code: 'NIK_LENGTH',
-			message: `Panjang NIK Notaris (${nik_notaris.length} karakter) tidak 16 digit.`
+			severity: 'ERROR',
+			code: 'INVALID_NIK_NOTARIS',
+			message: `NIK Notaris "${nik_notaris.trim()}" tidak valid (${nik_notaris.trim().length} karakter). Wajib tepat 16 digit angka — perbaiki di kolom NIK Notaris sebelum menyimpan.`
 		});
 	}
 
@@ -669,13 +704,17 @@ export function extractRowsWithMapping(params: {
 	return { transactions, issues };
 }
 
-export function parseExcelWorkbook(buffer: ArrayBuffer, template: MappingTemplate): ParsedExcelResult {
+export async function parseExcelWorkbook(
+	buffer: ArrayBuffer,
+	template: MappingTemplate
+): Promise<ParsedExcelResult> {
+	const XLSX = await loadXlsx();
 	const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
 	const sheetName = wb.SheetNames.includes(template.sheet_name)
 		? template.sheet_name
 		: wb.SheetNames[0];
 	const ws = wb.Sheets[sheetName];
-	const grid = buildResolvedGrid(ws);
+	const grid = buildResolvedGrid(XLSX, ws);
 	const meta = detectMetadata(grid);
 
 	// Detect header rows: check if Row 7 (index 6) contains "(5)".."(31)" as in Laporan_PPAT_200_Contoh.xlsx
@@ -688,9 +727,10 @@ export function parseExcelWorkbook(buffer: ArrayBuffer, template: MappingTemplat
 		String(row7[1] ?? '').trim() === '(6)' &&
 		String(row7[26] ?? '').trim() === '(31)';
 
+	const cfgStart = Math.max(2, Number(template.data_start_row) || 8);
 	let headerTopIdx = 4;
 	let headerSubIdx = 5;
-	let dataStartRow = 8;
+	let dataStartRow = cfgStart;
 
 	if (!isStandardIndexRow) {
 		// Search rows 0..14 for header row containing NO. AKTA / JENIS TRANSAKSI / NILAI PENGALIHAN
@@ -704,7 +744,8 @@ export function parseExcelWorkbook(buffer: ArrayBuffer, template: MappingTemplat
 				const nextJoined = (grid[r + 1] ?? []).map((v) => String(v ?? '').toUpperCase()).join(' | ');
 				headerSubIdx = nextJoined.includes('NAMA') || nextJoined.includes('NTPN') ? r + 1 : r;
 				const maybeIndexRow = String(grid[headerSubIdx + 1]?.[0] ?? '').trim();
-				dataStartRow = maybeIndexRow.startsWith('(') ? headerSubIdx + 3 : headerSubIdx + 2;
+				const autoStart = maybeIndexRow.startsWith('(') ? headerSubIdx + 3 : headerSubIdx + 2;
+				dataStartRow = cfgStart !== 8 ? Math.max(autoStart, cfgStart) : autoStart;
 				break;
 			}
 		}
@@ -877,7 +918,7 @@ export function exportTransactionsToCsv(rows: PPATTransaction[], filename: strin
 	];
 
 	const esc = (v: unknown) => {
-		const s = v === null || v === undefined ? '' : String(v);
+		const s = typeof v === 'number' ? String(v) : sanitizeSpreadsheetText(v);
 		return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 	};
 
@@ -928,41 +969,38 @@ export function exportTransactionsToCsv(rows: PPATTransaction[], filename: strin
 	triggerDownload(blob, filename);
 }
 
-export function exportTransactionsToXlsx(rows: PPATTransaction[], filename: string): void {
-	const uniquePpats = new Map(rows.map((r) => [r.ppat_id, r]));
-	const nama =
-		uniquePpats.size === 1
-			? rows[0].ppat_nama
-			: uniquePpats.size > 1
-				? `Gabungan (${uniquePpats.size} PPAT)`
-				: 'Belum ada data';
-	const nik = uniquePpats.size === 1 ? rows[0].ppat_nik : uniquePpats.size > 1 ? 'Semua NIK' : '-';
-	const months = new Set(rows.map((r) => r.period_month));
-	const years = new Set(rows.map((r) => r.period_year));
-	const periodMonth = months.size === 1 ? rows[0].period_month : 1;
-	const periodYear = years.size === 1 ? rows[0].period_year : new Date().getFullYear();
-
-	const blob = buildRawTemplateWorkbookBlob({
-		nama_notaris: nama,
-		nik_notaris: nik,
-		period_month: periodMonth,
-		period_year: periodYear,
-		rows
-	});
-	triggerDownload(blob, filename);
+export function makeExcelSheetTitle(rawName: string, usedLower: Set<string>): string {
+	const cleaned = (rawName || '')
+		.replace(/[:\\/?*[\]\x00-\x1f]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.replace(/^'+|'+$/g, '') || 'PPAT';
+	const base = cleaned.slice(0, 31).replace(/[\s']+$/g, '') || 'PPAT';
+	let candidate = base;
+	let seq = 2;
+	while (usedLower.has(candidate.toLowerCase())) {
+		const suffix = ` (${seq})`;
+		const prefix = base.slice(0, 31 - suffix.length).replace(/[\s']+$/g, '') || 'PPAT';
+		candidate = `${prefix}${suffix}`;
+		seq++;
+	}
+	usedLower.add(candidate.toLowerCase());
+	return candidate;
 }
 
-export function buildRawTemplateWorkbookBlob(params: {
+function buildPmkSheetAoa(params: {
 	nama_notaris: string;
 	nik_notaris: string;
-	period_month: number;
+	period_month: number | null;
 	period_year: number;
 	rows: PPATTransaction[];
-}): Blob {
+	renumberRows?: boolean;
+}): unknown[][] {
+	const bulanText = params.period_month ? monthLabel(params.period_month) : 'Semua Bulan';
 	const aoa: unknown[][] = [
 		['NAMA NOTARIS', null, params.nama_notaris],
 		['NIK NOTARIS', null, params.nik_notaris],
-		['BULAN LAPORAN', null, monthLabel(params.period_month), null, 'TAHUN LAPORAN', params.period_year],
+		['BULAN LAPORAN', null, bulanText, null, 'TAHUN LAPORAN', params.period_year],
 		[],
 		[
 			'NO.',
@@ -1053,39 +1091,106 @@ export function buildRawTemplateWorkbookBlob(params: {
 		]
 	];
 
-	for (const r of params.rows) {
+	params.rows.forEach((r, idx) => {
 		aoa.push([
-			r.row_no,
-			r.no_akta,
-			r.tgl_akta,
-			r.jenis_transaksi,
-			r.penjual_nama,
-			r.penjual_npwp_nik,
-			r.penjual_alamat,
-			r.penjual_desa_kel,
-			r.penjual_kec,
-			r.pembeli_nama,
-			r.pembeli_npwp_nik,
-			r.pembeli_alamat,
-			r.pembeli_desa_kel,
-			r.pembeli_kec,
-			r.objek_alamat,
-			r.objek_desa_kel,
-			r.objek_kec,
+			params.renumberRows ? idx + 1 : r.row_no,
+			sanitizeSpreadsheetText(r.no_akta),
+			sanitizeSpreadsheetText(r.tgl_akta),
+			sanitizeSpreadsheetText(r.jenis_transaksi),
+			sanitizeSpreadsheetText(r.penjual_nama),
+			sanitizeSpreadsheetText(r.penjual_npwp_nik),
+			sanitizeSpreadsheetText(r.penjual_alamat),
+			sanitizeSpreadsheetText(r.penjual_desa_kel),
+			sanitizeSpreadsheetText(r.penjual_kec),
+			sanitizeSpreadsheetText(r.pembeli_nama),
+			sanitizeSpreadsheetText(r.pembeli_npwp_nik),
+			sanitizeSpreadsheetText(r.pembeli_alamat),
+			sanitizeSpreadsheetText(r.pembeli_desa_kel),
+			sanitizeSpreadsheetText(r.pembeli_kec),
+			sanitizeSpreadsheetText(r.objek_alamat),
+			sanitizeSpreadsheetText(r.objek_desa_kel),
+			sanitizeSpreadsheetText(r.objek_kec),
 			r.luas_tanah_m2,
 			r.luas_bangunan_m2,
-			r.nop,
+			sanitizeSpreadsheetText(r.nop),
 			r.njop_tanah,
 			r.njop_bangunan,
 			r.nilai_pengalihan,
-			r.ntpn,
-			r.tgl_penyetoran,
+			sanitizeSpreadsheetText(r.ntpn),
+			sanitizeSpreadsheetText(r.tgl_penyetoran),
 			r.jumlah_setoran,
-			r.keterangan
+			sanitizeSpreadsheetText(r.keterangan)
 		]);
+	});
+	return aoa;
+}
+
+export async function exportTransactionsToXlsx(
+	rows: PPATTransaction[],
+	filename: string
+): Promise<void> {
+	const XLSX = await loadXlsx();
+	const wb = XLSX.utils.book_new();
+	const months = new Set(rows.map((r) => r.period_month));
+	const years = new Set(rows.map((r) => r.period_year));
+	const periodMonth = months.size === 1 ? rows[0].period_month : null;
+	const periodYear = years.size === 1 ? rows[0].period_year : new Date().getFullYear();
+
+	const byPpat = new Map<number, PPATTransaction[]>();
+	for (const r of rows) {
+		const bucket = byPpat.get(r.ppat_id);
+		if (bucket) bucket.push(r);
+		else byPpat.set(r.ppat_id, [r]);
 	}
 
-	const ws = XLSX.utils.aoa_to_sheet(aoa);
+	if (byPpat.size === 0) {
+		const ws = XLSX.utils.aoa_to_sheet(
+			buildPmkSheetAoa({
+				nama_notaris: '-',
+				nik_notaris: '-',
+				period_month: periodMonth,
+				period_year: periodYear,
+				rows: [],
+				renumberRows: true
+			})
+		);
+		XLSX.utils.book_append_sheet(wb, ws, 'Format');
+	} else {
+		const usedTitles = new Set<string>();
+		for (const pid of [...byPpat.keys()].sort((a, b) => a - b)) {
+			const ppatRows = byPpat.get(pid)!;
+			const first = ppatRows[0];
+			const ws = XLSX.utils.aoa_to_sheet(
+				buildPmkSheetAoa({
+					nama_notaris: first.ppat_nama,
+					nik_notaris: first.ppat_nik,
+					period_month: periodMonth,
+					period_year: periodYear,
+					rows: ppatRows,
+					renumberRows: true
+				})
+			);
+			const sheetTitle = makeExcelSheetTitle(first.ppat_nama, usedTitles);
+			XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
+		}
+	}
+
+	const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+	const blob = new Blob([out], {
+		type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+	});
+	triggerDownload(blob, filename);
+}
+
+export async function buildRawTemplateWorkbookBlob(params: {
+	nama_notaris: string;
+	nik_notaris: string;
+	period_month: number;
+	period_year: number;
+	rows: PPATTransaction[];
+}): Promise<Blob> {
+	const XLSX = await loadXlsx();
+	const ws = XLSX.utils.aoa_to_sheet(buildPmkSheetAoa(params));
 	const wb = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(wb, ws, 'Format');
 	const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });

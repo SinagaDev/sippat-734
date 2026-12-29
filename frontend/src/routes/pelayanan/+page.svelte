@@ -28,8 +28,9 @@
 	// Editable metadata fields in staging
 	let editNik = $state('');
 	let editNama = $state('');
-	let editMonth = $state(11);
-	let editYear = $state(2026);
+	const currentYear = new Date().getFullYear();
+	let editMonth = $state(new Date().getMonth() + 1);
+	let editYear = $state(currentYear);
 
 	const myUploads = $derived(appService.currentUser ? appService.listUploads() : []);
 	const metadataDirty = $derived(
@@ -153,6 +154,36 @@
 		await appService.cancelStagingBatch(stagingBatch.id);
 		stagingBatch = null;
 		previewRows = [];
+	}
+
+	async function handleResumeHistoryStaging(batchId: number) {
+		feedbackError = '';
+		commitSuccessMsg = '';
+		processing = true;
+		try {
+			const res = await appService.remapStagingBatch(batchId, {});
+			stagingBatch = { ...res.batch };
+			previewRows = res.previewRows;
+			syncEditFields(res.batch);
+			activeStagingTab = res.batch.error_count > 0 ? 'issues' : 'mapping';
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Gagal membuka kembali data staging.';
+		} finally {
+			processing = false;
+		}
+	}
+
+	async function handleCancelHistoryStaging(batchId: number) {
+		feedbackError = '';
+		try {
+			await appService.cancelStagingBatch(batchId);
+			if (stagingBatch?.id === batchId) {
+				stagingBatch = null;
+				previewRows = [];
+			}
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Gagal membatalkan data staging.';
+		}
 	}
 
 	function sampleForMapping(batch: ReportBatch, colIndex: number | null): string {
@@ -382,7 +413,7 @@
 			</div>
 			<div class="form-field">
 				<label for="meta-tahun">Tahun laporan</label>
-				<input id="meta-tahun" class="control-input num" type="number" min="2020" max="2035" bind:value={editYear} />
+				<input id="meta-tahun" class="control-input num" type="number" min="2000" max={currentYear + 2} bind:value={editYear} />
 			</div>
 			<div>
 				<button
@@ -647,7 +678,26 @@
 							</td>
 							<td>
 								{#if b.status === 'STAGING'}
-									<span class="pill warn">Staging</span>
+									<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+										<span class="pill warn">Staging</span>
+										<button
+											type="button"
+											class="btn-link"
+											disabled={processing}
+											onclick={() => handleResumeHistoryStaging(b.id)}
+										>
+											Lanjutkan
+										</button>
+										<button
+											type="button"
+											class="btn-link"
+											style="color: var(--negative);"
+											disabled={processing}
+											onclick={() => handleCancelHistoryStaging(b.id)}
+										>
+											Batalkan
+										</button>
+									</div>
 								{:else}
 									<span class="pill pos">Tersimpan</span>
 								{/if}

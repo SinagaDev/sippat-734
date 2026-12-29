@@ -171,31 +171,53 @@ def test_pkd_raw_download_versions_and_assign_ppat(client: TestClient):
     assert dl.status_code == 200
     assert dl.content[:2] == b"PK"  # valid .xlsx zip signature
 
-    # Version history endpoint returns only [1]
-    vers = client.get(f"/api/v1/batches/{sample_batches[0]['id']}/versions").json()
-    assert [v["version_no"] for v in vers] == [1]
+    # Bootstrap is lightweight: transactions omitted & committed batch staging blobs stripped
+    assert bs["transactions"] == []
+    assert sample_batches[0]["version_no"] == 1
+    assert sample_batches[0]["column_mappings"] == []
 
     # Audit log captures login, uploads, assignment, raw download
     logs = client.get("/api/v1/admin/audit-logs").json()
     actions = {log["action"] for log in logs}
     assert {"UPLOAD_COMMIT", "PPAT_ASSIGN", "RAW_DOWNLOAD"}.issubset(actions)
 
-    # Export XLSX works and matches exact PMK 261/2016 Format template (A..AA)
+    # Export XLSX works, splits into 1 sheet per PPAT, and matches exact PMK 261/2016 Format template (A..AA)
     exp_xlsx = client.get("/api/v1/transactions/export?format=xlsx&year=2026&month=11")
     assert exp_xlsx.status_code == 200
     assert exp_xlsx.content[:2] == b"PK"
     wb_exp = openpyxl.load_workbook(io.BytesIO(exp_xlsx.content))
-    ws_exp = wb_exp["Format"]
-    assert ws_exp.max_column == 27
-    assert ws_exp.freeze_panes == "A8"
-    assert ws_exp.auto_filter.ref == "A7:AA7"
-    assert [ws_exp.cell(7, c).value for c in range(1, 28)] == [f"({i})" for i in range(5, 32)]
-    assert ws_exp["A5"].value == "NO."
-    assert ws_exp["B5"].value == "AKTA"
-    assert ws_exp["E5"].value == "IDENTITAS PENJUAL"
-    assert ws_exp["J5"].value == "IDENTITAS PEMBELI"
-    assert ws_exp["X5"].value == "BUKTI PENYETORAN"
-    assert ws_exp["AA5"].value == "KET"
+    assert len(wb_exp.sheetnames) > 1
+    assert "Irwan Setiawan, S.H., M.Kn." in wb_exp.sheetnames
+    assert "Laila Nurjannah, S.H., M.Kn." in wb_exp.sheetnames
+    assert all(len(name) <= 31 for name in wb_exp.sheetnames)
+    for ws_exp in wb_exp.worksheets:
+        assert ws_exp.max_column == 27
+        assert ws_exp.freeze_panes == "A8"
+        assert ws_exp.auto_filter.ref == "A7:AA7"
+        assert [ws_exp.cell(7, c).value for c in range(1, 28)] == [f"({i})" for i in range(5, 32)]
+        assert ws_exp["A5"].value == "NO."
+        assert ws_exp["B5"].value == "AKTA"
+        assert ws_exp["E5"].value == "IDENTITAS PENJUAL"
+        assert ws_exp["J5"].value == "IDENTITAS PEMBELI"
+        assert ws_exp["X5"].value == "BUKTI PENYETORAN"
+        assert ws_exp["AA5"].value == "KET"
+        assert ws_exp["C1"].value != "Gabungan"
+        assert ws_exp["A8"].value == 1
+
+    # Section-scoped export (Pengawasan II / section_id=3) produces exact 2 sheets: Irwan & Laila
+    exp_sec2 = client.get("/api/v1/transactions/export?format=xlsx&year=2026&month=11&section_id=3")
+    wb_sec2 = openpyxl.load_workbook(io.BytesIO(exp_sec2.content))
+    assert wb_sec2.sheetnames == ["Irwan Setiawan, S.H., M.Kn.", "Laila Nurjannah, S.H., M.Kn."]
+    assert wb_sec2["Irwan Setiawan, S.H., M.Kn."]["C1"].value == "Irwan Setiawan, S.H., M.Kn."
+    assert wb_sec2["Laila Nurjannah, S.H., M.Kn."]["C1"].value == "Laila Nurjannah, S.H., M.Kn."
+
+    from app.excel_engine import make_excel_sheet_title
+    used: set[str] = set()
+    t1 = make_excel_sheet_title("Nadia Kusumawardhani, S.H., M.Kn.", used)
+    t2 = make_excel_sheet_title("Nadia Kusumawardhani, S.H., M.Kn.", used)
+    t3 = make_excel_sheet_title("PPAT / Uji: [1]*?", used)
+    assert len(t1) <= 31 and len(t2) <= 31 and t1 != t2 and t2.endswith("(2)")
+    assert all(ch not in t3 for ch in ":\\/?*[]")
 
 
 def test_uat1_sha256_integrity_and_no_double_counting(client: TestClient):
@@ -538,3 +560,308 @@ def test_multi_section_scope(client: TestClient):
     _login(client, "pengawasan1")
     for path in (url, "/api/v1/transactions/export", "/api/v1/dashboard/compliance"):
         assert client.get(path, params={"section_id": "2,4"}).status_code == 403
+
+
+def test_should_fix_date_parsing_template_start_row_and_cancel_cleanup(client: TestClient):
+    from app.config import settings
+    from app.excel_engine import parse_date_iso
+
+    # Strict calendar validation & Indonesian month name / Excel serial support
+    assert parse_date_iso("31/02/2026") is None
+    assert parse_date_iso("11/25/2026") is None
+    assert parse_date_iso("15 November 2026") == "2026-11-15"
+    assert parse_date_iso("05-Agu-2026") == "2026-08-05"
+    assert parse_date_iso(46341) == "2026-11-15"
+
+    # Update template data_start_row -> respected on preview_upload
+    _login(client, "pkd")
+    assert client.put("/api/v1/admin/mapping-templates", json={"data_start_row": 9}).status_code == 200
+    try:
+        _login(client, "pelayanan")
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Format"
+        ws.append(["NAMA NOTARIS", None, "Notaris Baris 9"])
+        ws.append(["NIK NOTARIS", None, "6310888877776666"])
+        ws.append(["BULAN LAPORAN", None, "Desember", None, "TAHUN LAPORAN", 2026])
+        ws.append([])
+        ws.append(["NO."] + [""] * 26)
+        ws.append([""] * 27)
+        ws.append([f"({i})" for i in range(5, 32)])
+        # Row 8 is a sub-note row that must be skipped when data_start_row=9
+        ws.append(["CATATAN", "BARIS CONTOH DILEWATI", "bukan-tanggal", "Contoh"])
+        row9 = [None] * 27
+        row9[0], row9[1], row9[2], row9[3] = 1, "99/XII/2026", "15 Desember 2026", "Penjualan"
+        row9[4], row9[9], row9[22] = "Penjual A", "Pembeli B", 250_000_000
+        row9[27 - 1] = "=CMD|' /C calc'!A0"
+        ws.append(row9)
+        buf = io.BytesIO()
+        wb.save(buf)
+
+        files_before = set(settings.raw_upload_path.iterdir())
+        prev = client.post(
+            "/api/v1/uploads/preview",
+            files={"file": ("row9.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert prev.status_code == 200, prev.text
+        b = prev.json()["batch"]
+        assert b["data_start_row"] == 9
+        assert b["total_rows"] == 1
+        assert b["error_count"] == 0
+        files_during = set(settings.raw_upload_path.iterdir())
+        assert len(files_during) == len(files_before) + 1
+
+        # Cancel staging upload must delete the orphan raw .xlsx file from disk
+        assert client.delete(f"/api/v1/uploads/{b['id']}/cancel").status_code == 200
+        files_after = set(settings.raw_upload_path.iterdir())
+        assert files_after == files_before
+    finally:
+        _login(client, "pkd")
+        assert client.put("/api/v1/admin/mapping-templates", json={"data_start_row": 8}).status_code == 200
+
+
+def test_should_fix_ppat_unassign_jan_mom_ip_formula_and_mysql_ddl(client: TestClient):
+    from sqlalchemy.dialects import mysql
+    from sqlalchemy.schema import CreateIndex, CreateTable
+    from app.database import Base
+
+    # 1. Every table & index compiles cleanly under MySQL/MariaDB dialect
+    dialect = mysql.dialect()
+    for table in Base.metadata.sorted_tables:
+        ddl = str(CreateTable(table).compile(dialect=dialect))
+        assert "CREATE TABLE" in ddl
+        for idx in table.indexes:
+            assert "CREATE " in str(CreateIndex(idx).compile(dialect=dialect))
+
+    # 2. Untrusted X-Forwarded-For spoofing is ignored
+    r_login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "pkd", "password": "batulicin734"},
+        headers={"X-Forwarded-For": "1.2.3.4"},
+    )
+    assert r_login.status_code == 200
+    logs = client.get("/api/v1/admin/audit-logs?limit=5").json()
+    assert logs[0]["action"] == "LOGIN"
+    assert logs[0]["ip_address"] != "1.2.3.4"
+
+    # 3. Updating PPAT status to UNASSIGNED clears assigned_section_id & allows clean re-assign
+    created = client.post(
+        "/api/v1/ppat",
+        json={"nik_notaris": "6310123412341234", "nama_notaris": "PPAT Uji Unassign", "assigned_section_id": 2},
+    ).json()
+    pid = created["id"]
+    unassigned = client.patch(f"/api/v1/ppat/{pid}", json={"status": "UNASSIGNED"}).json()
+    assert unassigned["status"] == "UNASSIGNED"
+    assert unassigned["assigned_section_id"] is None
+    # Cannot set ASSIGNED while section is None
+    assert client.patch(f"/api/v1/ppat/{pid}", json={"status": "ASSIGNED"}).status_code == 400
+    # Reassigning back to section 2 restores ASSIGNED status
+    assert client.post(f"/api/v1/ppat/{pid}/assign", json={"section_id": 2, "reason": "Tugaskan kembali"}).status_code == 200
+    reassigned = next(p for p in client.get("/api/v1/ppat").json() if p["id"] == pid)
+    assert reassigned["status"] == "ASSIGNED"
+    assert reassigned["assigned_section_id"] == 2
+
+    # 4. Upload December 2026 report with formula-like strings, then check January 2027 MoM & export sanitization
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    ws.append(["NAMA NOTARIS", "PPAT Uji Unassign"])
+    ws.append(["NIK NOTARIS", "6310123412341234"])
+    ws.append(["BULAN LAPORAN", "Desember", "TAHUN LAPORAN", 2026])
+    ws.append([])
+    ws.append(["NO", "NOMOR AKTA", "TANGGAL AKTA", "JENIS TRANSAKSI", "NAMA PENJUAL", "NAMA PEMBELI", "HARGA TRANSAKSI", "KET"])
+    ws.append([1, "10/XII/2026", "20/12/2026", "Penjualan", "Penjual Uji", "Pembeli Uji", "100000000", "@evil"])
+    ws.cell(6, 5, "=SUM(1,2)").data_type = "s"
+    ws.cell(6, 6, "+62812345678").data_type = "s"
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    prev = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("dec26.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()["batch"]
+    assert client.post(f"/api/v1/uploads/{prev['id']}/commit").status_code == 200
+
+    dec_sum = client.get("/api/v1/dashboard/summary?year=2026&month=12").json()
+    jan_sum = client.get("/api/v1/dashboard/summary?year=2027&month=1").json()
+    assert jan_sum["prior_period_akta"] == dec_sum["total_akta"]
+    assert jan_sum["prior_period_nilai"] == dec_sum["total_nilai_pengalihan"]
+    assert jan_sum["prior_period_setoran"] == dec_sum["total_setoran"]
+
+    # Breakdown includes distinctKecamatan & paginated /transactions supports ppat_nama sort
+    br = client.get("/api/v1/dashboard/breakdown?year=2026&month=11").json()
+    assert "distinctKecamatan" in br and len(br["distinctKecamatan"]) > 0
+    tx_page = client.get("/api/v1/transactions?year=2026&month=11&page=1&page_size=5&sort_by=ppat_nama&sort_dir=asc").json()
+    assert len(tx_page["items"]) == 5 and tx_page["total"] > 5
+
+    # Formula injection neutralized in both CSV and XLSX exports + X-Export-Count header present
+    csv_exp = client.get(f"/api/v1/transactions/export?format=csv&year=2026&month=12&ppat_id={pid}")
+    assert csv_exp.status_code == 200
+    assert csv_exp.headers.get("x-export-count") == "1"
+    assert "'=SUM(1,2)" in csv_exp.text
+    assert "'+62812345678" in csv_exp.text
+    assert "'@evil" in csv_exp.text
+
+    xlsx_exp = client.get(f"/api/v1/transactions/export?format=xlsx&year=2026&month=12&ppat_id={pid}")
+    assert xlsx_exp.status_code == 200
+    assert xlsx_exp.headers.get("x-export-count") == "1"
+    wb_out = openpyxl.load_workbook(io.BytesIO(xlsx_exp.content))
+    assert wb_out.sheetnames == ["PPAT Uji Unassign"]
+    ws_out = wb_out["PPAT Uji Unassign"]
+    assert ws_out["E8"].value == "'=SUM(1,2)" and ws_out["E8"].data_type == "s"
+    assert ws_out["J8"].value == "'+62812345678" and ws_out["J8"].data_type == "s"
+    assert ws_out["AA8"].value == "'@evil" and ws_out["AA8"].data_type == "s"
+
+
+def test_must_fix_prod_db_fail_fast_and_random_passwords(monkeypatch, tmp_path):
+    import app.database as db_mod
+    import app.seed as seed_mod
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+
+    # 1. Production mode must NOT silently fall back to SQLite when MySQL is unreachable
+    monkeypatch.setattr(db_mod.settings, "APP_ENV", "production")
+    monkeypatch.setattr(db_mod, "_try_start_xampp_mysql", lambda h, p: None)
+
+    def _down(url, timeout=3):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(db_mod, "_ensure_mysql_database", _down)
+    with pytest.raises(RuntimeError, match="Fallback otomatis ke SQLite dinonaktifkan"):
+        db_mod._resolve_database_url("auto")
+
+    monkeypatch.setattr(db_mod, "_ensure_mysql_with_retry", _down)
+    with pytest.raises(RuntimeError, match="Gagal terhubung ke database MySQL"):
+        db_mod._resolve_database_url("mysql+pymysql://root:@127.0.0.1:3306/sippat734")
+
+    # 2. Production seeding generates strong unique passwords (never batulicin734) and writes initial-credentials.txt
+    monkeypatch.setattr(seed_mod, "BACKEND_ROOT", tmp_path)
+    monkeypatch.setattr(seed_mod.settings, "APP_ENV", "production")
+    monkeypatch.setattr(seed_mod.settings, "SEED_SAMPLE_PASSWORD", "batulicin734")
+    monkeypatch.setattr(seed_mod.settings, "SEED_DEMO_DATA", False)
+    test_engine = create_engine(f"sqlite:///{(tmp_path / 'prod.db').as_posix()}", future=True)
+    db_mod.Base.metadata.create_all(bind=test_engine)
+    TestSession = sessionmaker(bind=test_engine, future=True)
+    with TestSession() as db:
+        seed_mod.ensure_seed_data(db)
+        users = list(db.scalars(select(seed_mod.User)).all())
+        assert len(users) == 7
+        assert len({u.password_hash for u in users}) == 7
+
+    cred_file = tmp_path / "data" / "initial-credentials.txt"
+    assert cred_file.is_file()
+    content = cred_file.read_text(encoding="utf-8")
+    assert "batulicin734" not in content
+    assert "pkd\tPKD\t" in content
+
+
+def test_must_fix_strict_nik_integrity_409_and_login_rate_limit(client: TestClient):
+    from app.routes import auth as auth_mod
+
+    # 1. Invalid NIK (>20 chars / non-digit) blocks upload preview AND commit (no MySQL VARCHAR(20) 500)
+    _login(client, "pelayanan")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["NAMA NOTARIS", "Notaris NIK Salah"])
+    ws.append(["NIK NOTARIS", "6310011204780001 (Sementara)"])
+    ws.append(["BULAN LAPORAN", "November", "TAHUN LAPORAN", 2026])
+    ws.append([])
+    ws.append(["NO", "NOMOR AKTA", "TANGGAL AKTA", "JENIS TRANSAKSI", "NAMA PENJUAL", "NAMA PEMBELI", "HARGA TRANSAKSI"])
+    ws.append([1, "1/2026", "10/11/2026", "Penjualan", "A", "B", "100000000"])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    bad_prev = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("bad_nik.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert bad_prev.status_code == 200
+    bad_batch = bad_prev.json()["batch"]
+    assert bad_batch["error_count"] >= 1
+    assert any(i["code"] == "INVALID_NIK_NOTARIS" and i["severity"] == "ERROR" for i in bad_batch["issues"])
+    assert client.post(f"/api/v1/uploads/{bad_batch['id']}/commit").status_code == 400
+    assert client.delete(f"/api/v1/uploads/{bad_batch['id']}/cancel").status_code == 200
+
+    # 2. Duplicate NIP on user create/update and duplicate section code on update return 409 (not 500)
+    _login(client, "pkd")
+    u1 = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "nip_unik_1",
+            "full_name": "Pegawai NIP 1",
+            "nip": "199001012020121009",
+            "role": "PELAYANAN",
+            "section_id": 1,
+            "password": "password123",
+            "is_active": True,
+        },
+    )
+    assert u1.status_code == 200
+    u_dup = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "nip_unik_2",
+            "full_name": "Pegawai NIP Dup",
+            "nip": "199001012020121009",
+            "role": "PELAYANAN",
+            "section_id": 1,
+            "password": "password123",
+            "is_active": True,
+        },
+    )
+    assert u_dup.status_code == 409
+
+    u2 = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "nip_unik_3",
+            "full_name": "Pegawai NIP 3",
+            "nip": "199001012020121010",
+            "role": "PELAYANAN",
+            "section_id": 1,
+            "password": "password123",
+            "is_active": True,
+        },
+    )
+    assert u2.status_code == 200
+    assert (
+        client.patch(
+            f"/api/v1/admin/users/{u2.json()['id']}",
+            json={
+                "username": "nip_unik_3",
+                "full_name": "Pegawai NIP 3",
+                "nip": "199001012020121009",
+                "role": "PELAYANAN",
+                "section_id": 1,
+                "is_active": True,
+            },
+        ).status_code
+        == 409
+    )
+
+    sections = client.get("/api/v1/admin/sections").json()
+    assert len(sections) >= 2
+    assert (
+        client.patch(
+            f"/api/v1/admin/sections/{sections[1]['id']}",
+            json={
+                "code": sections[0]["code"],
+                "name": sections[1]["name"],
+                "section_type": sections[1]["section_type"],
+                "is_active": True,
+            },
+        ).status_code
+        == 409
+    )
+
+    # 3. Login rate limiter blocks after 5 failed attempts with 429 & Retry-After
+    auth_mod.reset_login_rate_limiter()
+    try:
+        for _ in range(5):
+            resp = client.post("/api/v1/auth/login", json={"username": "pkd", "password": "wrong-password"})
+            assert resp.status_code == 401
+        blocked = client.post("/api/v1/auth/login", json={"username": "pkd", "password": "batulicin734"})
+        assert blocked.status_code == 429
+        assert "Retry-After" in blocked.headers
+    finally:
+        auth_mod.reset_login_rate_limiter()

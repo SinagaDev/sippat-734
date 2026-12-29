@@ -194,3 +194,20 @@ export function colIndexToLetter(colIdx: number): string {
 	}
 	return out;
 }
+
+export function availableYears(
+	batches: { period_year: number }[],
+	extraYear?: number | null
+): number[] {
+	const currentYear = new Date().getFullYear();
+	const years = new Set<number>([currentYear - 1, currentYear, currentYear + 1]);
+	for (const b of batches) {
+		if (Number.isInteger(b.period_year) && b.period_year >= 2000 && b.period_year <= 2100) {
+			years.add(b.period_year);
+		}
+	}
+	if (extraYear && Number.isInteger(extraYear) && extraYear >= 2000 && extraYear <= 2100) {
+		years.add(extraYear);
+	}
+	return Array.from(years).sort((a, b) => b - a);
+}

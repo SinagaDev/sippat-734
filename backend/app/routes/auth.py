@@ -1,3 +1,7 @@
+from collections import deque
+from threading import Lock
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
@@ -8,7 +12,6 @@ from ..models import (
     MappingTemplate,
     PPATAssignmentHistory,
     PPATMaster,
-    PPATTransaction,
     ReportBatch,
     Section,
     User,
@@ -32,20 +35,82 @@ from ..serializers import (
     serialize_ppats_with_metrics,
     serialize_section,
     serialize_template,
-    serialize_transaction,
     serialize_user,
 )
 
 router = APIRouter(tags=["auth"])
 
+_LOGIN_MAX_FAILURES = 5
+_LOGIN_WINDOW_SECONDS = 300.0
+_login_failures: dict[tuple[str, str], deque[float]] = {}
+_login_lock = Lock()
+
+
+def _prune_login_failures(now: float) -> None:
+    cutoff = now - _LOGIN_WINDOW_SECONDS
+    for key in list(_login_failures.keys()):
+        bucket = _login_failures[key]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if not bucket:
+            del _login_failures[key]
+
+
+def _check_login_rate_limit(ip: str, username: str) -> None:
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SECONDS
+    key = (ip, username)
+    with _login_lock:
+        if len(_login_failures) > 500:
+            _prune_login_failures(now)
+        bucket = _login_failures.get(key)
+        if not bucket:
+            return
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= _LOGIN_MAX_FAILURES:
+            retry_after = max(1, int(_LOGIN_WINDOW_SECONDS - (now - bucket[0])))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Terlalu banyak percobaan login gagal. Coba lagi dalam {retry_after} detik.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _record_login_failure(ip: str, username: str) -> None:
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SECONDS
+    key = (ip, username)
+    with _login_lock:
+        if len(_login_failures) > 500:
+            _prune_login_failures(now)
+        bucket = _login_failures.setdefault(key, deque())
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        bucket.append(now)
+
+
+def _clear_login_failures(ip: str, username: str) -> None:
+    with _login_lock:
+        _login_failures.pop((ip, username), None)
+
+
+def reset_login_rate_limiter() -> None:
+    with _login_lock:
+        _login_failures.clear()
+
 
 @router.post("/auth/login")
 def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     uname = payload.username.strip().lower()
+    client_ip = get_client_ip(request)
+    _check_login_rate_limit(client_ip, uname)
+
     user = db.scalar(
         select(User).options(joinedload(User.section)).where(User.username == uname)
     )
     if not user or not verify_password(payload.password, user.password_hash):
+        _record_login_failure(client_ip, uname)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Username atau kata sandi salah.",
@@ -56,6 +121,7 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
             detail="Akun pegawai sedang dinonaktifkan oleh administrator PKD.",
         )
 
+    _clear_login_failures(client_ip, uname)
     user.last_login_at = utcnow()
     record_audit(
         db,
@@ -64,7 +130,7 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
         "USER",
         str(user.id),
         f"Login berhasil sebagai {user.role}",
-        get_client_ip(request),
+        client_ip,
     )
     db.commit()
     db.refresh(user)
@@ -122,7 +188,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             "users": [],
             "ppats": [],
             "assignment_history": [],
-            "batches": [serialize_batch(b) for b in batches],
+            "batches": [serialize_batch(b, compact=True) for b in batches],
             "transactions": [],
             "audit_logs": [],
         }
@@ -158,21 +224,6 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             if ppat_ids
             else []
         )
-        txs = (
-            list(
-                db.scalars(
-                    select(PPATTransaction)
-                    .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
-                    .where(
-                        PPATTransaction.ppat_id.in_(ppat_ids),
-                        PPATTransaction.is_active_version.is_(True),
-                    )
-                    .order_by(PPATTransaction.tgl_akta.desc(), PPATTransaction.id.desc())
-                ).all()
-            )
-            if ppat_ids
-            else []
-        )
         return {
             "user": serialize_user(loaded_user),
             "template": serialize_template(tpl),
@@ -180,8 +231,8 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             "users": [],
             "ppats": serialize_ppats_with_metrics(db, ppats),
             "assignment_history": [],
-            "batches": [serialize_batch(b) for b in batches],
-            "transactions": [serialize_transaction(t) for t in txs],
+            "batches": [serialize_batch(b, compact=True) for b in batches],
+            "transactions": [],
             "audit_logs": [],
         }
 
@@ -211,14 +262,6 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             .order_by(ReportBatch.uploaded_at.desc())
         ).all()
     )
-    txs = list(
-        db.scalars(
-            select(PPATTransaction)
-            .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
-            .where(PPATTransaction.is_active_version.is_(True))
-            .order_by(PPATTransaction.tgl_akta.desc(), PPATTransaction.id.desc())
-        ).all()
-    )
     logs = list(
         db.scalars(
             select(AuditLog)
@@ -234,7 +277,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "users": [serialize_user(u) for u in users],
         "ppats": serialize_ppats_with_metrics(db, ppats),
         "assignment_history": [serialize_assignment_history(h) for h in history],
-        "batches": [serialize_batch(b) for b in batches],
-        "transactions": [serialize_transaction(t) for t in txs],
+        "batches": [serialize_batch(b, compact=True) for b in batches],
+        "transactions": [],
         "audit_logs": [serialize_audit_log(a) for a in logs],
     }

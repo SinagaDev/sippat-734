@@ -12,16 +12,26 @@ from .seed import ensure_seed_data
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if settings.APP_ENV.strip().lower() == "production":
+        if (
+            not settings.APP_SECRET_KEY
+            or settings.APP_SECRET_KEY == "dev-secret-change-in-production-kpp-batulicin-734"
+            or len(settings.APP_SECRET_KEY) < 32
+        ):
+            raise RuntimeError(
+                "APP_SECRET_KEY wajib diisi string acak minimal 32 karakter pada mode production."
+            )
     settings.raw_upload_path.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         ensure_seed_data(db)
+        uploads.cleanup_stale_uploads(db)
     yield
 
 
 app = FastAPI(
     title="SIPPAT 734 API — KPP Pratama Batulicin",
-    version="1.0.0",
+    version="1.1.0",
     docs_url="/docs" if settings.APP_ENV != "production" else None,
     redoc_url=None,
     lifespan=lifespan,

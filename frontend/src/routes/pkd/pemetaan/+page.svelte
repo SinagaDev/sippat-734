@@ -200,6 +200,27 @@
 				</div>
 			{/each}
 
+			<details style="margin-top: 4px;">
+				<summary style="font-size: 13px; font-weight: 500; color: var(--accent); cursor: pointer; padding: 6px 0;">
+					Tampilkan 14 kolom opsional lainnya (alamat, NPWP/NIK, luas, tgl setor, ket)
+				</summary>
+				<div style="display: grid; gap: 12px; padding-top: 10px;">
+					{#each CANONICAL_FIELDS.filter((f) => !f.required && !['nop', 'ntpn', 'jumlah_setoran', 'objek_kec', 'njop_tanah', 'njop_bangunan'].includes(f.key)) as field (field.key)}
+						<div class="form-field">
+							<label for="alias-{field.key}">
+								<span class="mono-id">{field.petunjuk_no}</span> {field.label}
+							</label>
+							<input
+								id="alias-{field.key}"
+								class="form-input"
+								type="text"
+								bind:value={aliasInputs[field.key]}
+							/>
+						</div>
+					{/each}
+				</div>
+			</details>
+
 			<div style="display: flex; justify-content: flex-end; padding-top: 8px;">
 				<button type="submit" class="btn btn-primary">Simpan konfigurasi pemetaan</button>
 			</div>

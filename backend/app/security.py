@@ -54,10 +54,12 @@ def clear_session_cookie(response: Response) -> None:
 
 
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:45]
-    return request.client.host if request.client else "127.0.0.1"
+    peer = request.client.host if request.client else "127.0.0.1"
+    if peer in ("127.0.0.1", "::1", "localhost"):
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()[:45]
+    return peer[:45]
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:

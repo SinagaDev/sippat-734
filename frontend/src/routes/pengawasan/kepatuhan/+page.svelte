@@ -1,11 +1,18 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
 	import { detailUrl, readSections } from '$lib/dashboard';
 	import { periodLabel } from '$lib/format';
 
+	onMount(() => {
+		if (appService.isLiveApi && appService.currentUser) {
+			appService.hydrateFromBackend();
+		}
+	});
+
 	const params = $derived(page.url.searchParams);
-	const year = $derived(Number(params.get('year')) || 2026);
+	const year = $derived(Number(params.get('year')) || new Date().getFullYear());
 	const month = $derived(Number(params.get('month')) || null);
 	const ppat = $derived(Number(params.get('ppat')) || null);
 	const pkd = $derived(appService.currentUser?.role === 'PKD');

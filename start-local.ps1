@@ -10,8 +10,8 @@ if (-not (Test-Path $UvicornExe) -or -not (Test-Path (Join-Path $BackendDir ".en
     exit 1
 }
 
-Write-Host "Menjalankan Backend FastAPI (http://127.0.0.1:8000) ..." -ForegroundColor Cyan
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$BackendDir'; & '$UvicornExe' app.main:app --host 127.0.0.1 --port 8000 --reload"
+Write-Host "Menjalankan Backend FastAPI (http://0.0.0.0:8000) ..." -ForegroundColor Cyan
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$BackendDir'; & '$UvicornExe' app.main:app --host 0.0.0.0 --port 8000"
 
 Write-Host "Menjalankan Frontend SvelteKit (http://localhost:5173) ..." -ForegroundColor Cyan
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$FrontendDir'; npm run dev -- --host localhost --port 5173"

@@ -7,6 +7,7 @@
 	import EChart from '$lib/components/EChart.svelte';
 	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
+		availableYears,
 		formatCompactIDR,
 		formatDateTimeID,
 		formatDelta,
@@ -15,10 +16,21 @@
 		formatPct,
 		MONTH_NAMES_ID
 	} from '$lib/format';
-	import type { DashboardFilter, JenisTransaksiCode, PPATTransaction } from '$lib/types';
+	import { onMount } from 'svelte';
+	import type {
+		BreakdownItem,
+		DashboardFilter,
+		DashboardSummary,
+		JenisTransaksiCode,
+		MonthlyTrendPoint,
+		PPATTransaction,
+		TransactionListResponse
+	} from '$lib/types';
 
-	let selectedYear = $state(2026);
+	const defaultYear = new Date().getFullYear();
+	let selectedYear = $state(defaultYear);
 	let selectedMonth = $state<number | null>(11);
+	const yearOptions = $derived(availableYears(appService.db.batches, selectedYear));
 	let selectedPpatId = $state<number | null>(null);
 	let selectedJenis = $state<JenisTransaksiCode | null>(null);
 	let selectedKec = $state<string | null>(null);
@@ -45,19 +57,81 @@
 	});
 
 	const scopedPpats = $derived(appService.currentUser ? appService.getScopedPpats() : []);
-	const summary = $derived(appService.currentUser ? appService.getDashboardSummary(filter) : null);
-	const trends = $derived(appService.currentUser ? appService.getMonthlyTrends(filter) : []);
-	const breakdowns = $derived(appService.currentUser ? appService.getBreakdowns(filter) : null);
 	const complianceRows = $derived(
 		appService.currentUser ? appService.getComplianceMatrix(selectedYear, undefined, selectedPpatId) : []
 	);
+
+	let liveSummary = $state<DashboardSummary | null>(null);
+	let liveTrends = $state<MonthlyTrendPoint[]>([]);
+	let liveBreakdowns = $state<{
+		byJenis: BreakdownItem[];
+		byKecamatan: BreakdownItem[];
+		byPpat: BreakdownItem[];
+		bySection: BreakdownItem[];
+		distinctKecamatan: string[];
+	} | null>(null);
+	let livePriorityAnomalies = $state<TransactionListResponse | null>(null);
+	let fetchSeq = 0;
+
+	onMount(() => {
+		if (appService.isLiveApi && appService.currentUser) {
+			appService.hydrateFromBackend();
+		}
+	});
+
+	$effect(() => {
+		if (!appService.isLiveApi || !appService.currentUser) return;
+		const f = { ...filter };
+		const seq = ++fetchSeq;
+		Promise.all([
+			appService.fetchDashboardSummary(f),
+			appService.fetchMonthlyTrends(f),
+			appService.fetchBreakdowns(f),
+			appService.fetchTransactions(
+				{ ...f, anomaly_type: 'ALL_ANOMALY' },
+				{ page: 1, pageSize: 5, sortBy: 'nilai_pengalihan', sortDir: 'desc' }
+			)
+		])
+			.then(([sum, tr, br, anom]) => {
+				if (seq !== fetchSeq) return;
+				liveSummary = sum;
+				liveTrends = tr;
+				liveBreakdowns = br;
+				livePriorityAnomalies = anom;
+			})
+			.catch(() => null);
+	});
+
+	const summary = $derived(
+		!appService.currentUser
+			? null
+			: appService.isLiveApi
+				? liveSummary
+				: appService.getDashboardSummary(filter)
+	);
+	const trends = $derived(
+		!appService.currentUser
+			? []
+			: appService.isLiveApi
+				? liveTrends
+				: appService.getMonthlyTrends(filter)
+	);
+	const breakdowns = $derived(
+		!appService.currentUser
+			? null
+			: appService.isLiveApi
+				? liveBreakdowns
+				: appService.getBreakdowns(filter)
+	);
 	const priorityAnomalies = $derived(
-		appService.currentUser
-			? appService.queryTransactions(
-					{ ...filter, anomaly_type: 'ALL_ANOMALY' },
-					{ page: 1, pageSize: 5, sortBy: 'nilai_pengalihan', sortDir: 'desc' }
-				)
-			: null
+		!appService.currentUser
+			? null
+			: appService.isLiveApi
+				? livePriorityAnomalies
+				: appService.queryTransactions(
+						{ ...filter, anomaly_type: 'ALL_ANOMALY' },
+						{ page: 1, pageSize: 5, sortBy: 'nilai_pengalihan', sortDir: 'desc' }
+					)
 	);
 
 	const nilaiDelta = $derived(
@@ -65,6 +139,16 @@
 			? formatDelta(
 					summary.total_nilai_pengalihan,
 					summary.prior_period_nilai,
+					'dibanding bulan sebelumnya'
+				)
+			: { text: '—', tone: 'neutral' as const }
+	);
+
+	const setoranDelta = $derived(
+		summary
+			? formatDelta(
+					summary.total_setoran,
+					summary.prior_period_setoran,
 					'dibanding bulan sebelumnya'
 				)
 			: { text: '—', tone: 'neutral' as const }
@@ -269,8 +353,9 @@
 	<!-- GLOBAL FILTER BAR -->
 	<div class="scope-bar">
 		<select class="control-select num" bind:value={selectedYear} aria-label="Tahun laporan">
-			<option value={2026}>Tahun 2026</option>
-			<option value={2025}>Tahun 2025</option>
+			{#each yearOptions as yr (yr)}
+				<option value={yr}>Tahun {yr}</option>
+			{/each}
 		</select>
 
 		<select
@@ -333,11 +418,12 @@
 			{/each}
 		</select>
 
-		{#if selectedPpatId || selectedKec || selectedJenis || selectedMonth !== 11}
+		{#if selectedPpatId || selectedKec || selectedJenis || selectedMonth !== 11 || selectedYear !== defaultYear}
 			<button
 				type="button"
 				class="btn-link"
 				onclick={() => {
+					selectedYear = defaultYear;
 					selectedMonth = 11;
 					selectedPpatId = null;
 					selectedKec = null;
@@ -364,7 +450,14 @@
 		<a class="kpi-cell" href={detailUrl(filter, 'setoran')}>
 			<div class="kpi-label">Setoran PPh / NTPN</div>
 			<div class="kpi-value num">{formatCompactIDR(summary.total_setoran)}</div>
-			<div class="kpi-sub">Rasio efektif {formatPct(effectiveTaxPct)} dari pengalihan</div>
+			<div class="kpi-sub">
+				{#if selectedMonth}
+					<span class={setoranDelta.tone === 'good' ? 'good' : ''}>{setoranDelta.text}</span>
+					<span> · Rasio {formatPct(effectiveTaxPct)}</span>
+				{:else}
+					Rasio efektif {formatPct(effectiveTaxPct)} dari pengalihan
+				{/if}
+			</div>
 		</a>
 		<a class="kpi-cell" href={detailUrl(filter)}>
 			<div class="kpi-label">Akta dilaporkan</div>

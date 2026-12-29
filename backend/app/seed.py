@@ -1,14 +1,16 @@
 """Idempotent initial seed for KPP Pratama Batulicin (734)."""
 
 from datetime import datetime, timezone
+import logging
 import re
+import secrets
 import uuid
 
 from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .config import settings
+from .config import BACKEND_ROOT, settings
 from .excel_engine import (
     CANONICAL_FIELDS,
     DEFAULT_ALIASES,
@@ -109,6 +111,43 @@ def ensure_default_template(db: Session, updated_by: int | None = None) -> Mappi
     return tpl
 
 
+logger = logging.getLogger(__name__)
+
+
+def _resolve_initial_password() -> tuple[str, bool]:
+    configured = settings.SEED_SAMPLE_PASSWORD.strip()
+    is_prod = settings.APP_ENV.strip().lower() == "production"
+    if configured and not (is_prod and configured == "batulicin734"):
+        return configured, False
+    if is_prod:
+        return secrets.token_urlsafe(12), True
+    return "batulicin734", False
+
+
+def _save_generated_credentials(entries: list[tuple[str, str, str]]) -> None:
+    if not entries:
+        return
+    cred_dir = BACKEND_ROOT / "data"
+    cred_dir.mkdir(parents=True, exist_ok=True)
+    cred_file = cred_dir / "initial-credentials.txt"
+    ts = datetime.now(timezone.utc).isoformat()
+    lines = [
+        f"# SIPPAT 734 — Kredensial Awal ({ts})",
+        "# PENTING: segera ubah kata sandi melalui menu Seksi & Pegawai PKD, lalu HAPUS file ini.",
+    ]
+    for username, role, password in entries:
+        lines.append(f"{username}\t{role}\t{password}")
+    lines.append("")
+    mode = "a" if cred_file.exists() else "w"
+    with cred_file.open(mode, encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+    logger.warning(
+        "Kredensial awal acak untuk %d akun baru telah ditulis ke %s — segera ubah password lalu hapus file tersebut.",
+        len(entries),
+        cred_file,
+    )
+
+
 def ensure_seed_data(db: Session) -> None:
     sections = [
         Section(code="PELAYANAN", name="Seksi Pelayanan", section_type="PELAYANAN"),
@@ -130,25 +169,27 @@ def ensure_seed_data(db: Session) -> None:
         sec_by_code = {s.code.upper(): s for s in db.scalars(select(Section)).all()}
         existing_users = list(db.scalars(select(User)).all())
         existing_usernames = {u.username.lower() for u in existing_users}
-        extra_pw_hash = None
+        generated_creds: list[tuple[str, str, str]] = []
         for uname, fname, nip, sec_code in (
             ("pengawasan4", "Akun Seksi Pengawasan IV", None, "PENGAWASAN_4"),
             ("pengawasan5", "Akun Seksi Pengawasan V", None, "PENGAWASAN_5"),
         ):
             if uname not in existing_usernames and sec_code in sec_by_code:
-                if extra_pw_hash is None:
-                    extra_pw_hash = hash_password(settings.SEED_SAMPLE_PASSWORD)
+                raw_pw, is_generated = _resolve_initial_password()
+                if is_generated:
+                    generated_creds.append((uname, "PENGAWASAN", raw_pw))
                 db.add(
                     User(
                         username=uname,
                         full_name=fname,
                         nip=nip,
-                        password_hash=extra_pw_hash,
+                        password_hash=hash_password(raw_pw),
                         role="PENGAWASAN",
                         section_id=sec_by_code[sec_code].id,
                     )
                 )
         db.commit()
+        _save_generated_credentials(generated_creds)
         pkd_existing = next((u.id for u in existing_users if u.role == "PKD"), None)
         ensure_default_template(db, updated_by=pkd_existing)
         return
@@ -157,16 +198,31 @@ def ensure_seed_data(db: Session) -> None:
     db.flush()
     sec_by_code = {s.code: s for s in sections}
 
-    pw_hash = hash_password(settings.SEED_SAMPLE_PASSWORD)
-    users = [
-        User(username="pkd", full_name="Ahmad Rizky Pratama, S.Kom.", nip="198706032010121001", password_hash=pw_hash, role="PKD", section_id=sec_by_code["PKD"].id),
-        User(username="pelayanan", full_name="Rina Marlina, A.Md.Pjk.", nip="199405142016122001", password_hash=pw_hash, role="PELAYANAN", section_id=sec_by_code["PELAYANAN"].id),
-        User(username="pengawasan1", full_name="Hendra Saputra, S.E.", nip="198908212013101002", password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_1"].id),
-        User(username="pengawasan2", full_name="Muhammad Fauzan, S.Pn.", nip="199103092015021004", password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_2"].id),
-        User(username="pengawasan3", full_name="Dewi Kartikasari, S.Ak.", nip="199211172015022003", password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_3"].id),
-        User(username="pengawasan4", full_name="Akun Seksi Pengawasan IV", nip=None, password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_4"].id),
-        User(username="pengawasan5", full_name="Akun Seksi Pengawasan V", nip=None, password_hash=pw_hash, role="PENGAWASAN", section_id=sec_by_code["PENGAWASAN_5"].id),
+    user_specs = [
+        ("pkd", "Ahmad Rizky Pratama, S.Kom.", "198706032010121001", "PKD", "PKD"),
+        ("pelayanan", "Rina Marlina, A.Md.Pjk.", "199405142016122001", "PELAYANAN", "PELAYANAN"),
+        ("pengawasan1", "Hendra Saputra, S.E.", "198908212013101002", "PENGAWASAN", "PENGAWASAN_1"),
+        ("pengawasan2", "Muhammad Fauzan, S.Pn.", "199103092015021004", "PENGAWASAN", "PENGAWASAN_2"),
+        ("pengawasan3", "Dewi Kartikasari, S.Ak.", "199211172015022003", "PENGAWASAN", "PENGAWASAN_3"),
+        ("pengawasan4", "Akun Seksi Pengawasan IV", None, "PENGAWASAN", "PENGAWASAN_4"),
+        ("pengawasan5", "Akun Seksi Pengawasan V", None, "PENGAWASAN", "PENGAWASAN_5"),
     ]
+    users: list[User] = []
+    generated_creds = []
+    for uname, fname, nip, role, sec_code in user_specs:
+        raw_pw, is_generated = _resolve_initial_password()
+        if is_generated:
+            generated_creds.append((uname, role, raw_pw))
+        users.append(
+            User(
+                username=uname,
+                full_name=fname,
+                nip=nip,
+                password_hash=hash_password(raw_pw),
+                role=role,
+                section_id=sec_by_code[sec_code].id,
+            )
+        )
     db.add_all(users)
     db.flush()
     pkd_user, pel_user = users[0], users[1]
@@ -175,7 +231,9 @@ def ensure_seed_data(db: Session) -> None:
 
     if not settings.SEED_DEMO_DATA:
         db.commit()
+        _save_generated_credentials(generated_creds)
         return
+    _save_generated_credentials(generated_creds)
 
     ppat_specs = [
         ("6310011204780001", "Hj. Siti Rahmawati, S.H., M.Kn.", "Kab. Tanah Bumbu (Simpang Empat)", "PENGAWASAN_1", False),

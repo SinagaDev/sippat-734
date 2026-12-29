@@ -136,8 +136,9 @@ def serialize_assignment_history(h: PPATAssignmentHistory) -> dict[str, Any]:
     }
 
 
-def serialize_batch(b: ReportBatch) -> dict[str, Any]:
+def serialize_batch(b: ReportBatch, compact: bool = False) -> dict[str, Any]:
     ppat = b.ppat
+    omit_staging_blobs = compact and b.status == "COMMITTED"
     return {
         "id": b.id,
         "ppat_id": b.ppat_id,
@@ -161,9 +162,9 @@ def serialize_batch(b: ReportBatch) -> dict[str, Any]:
         "mapping_mode": b.mapping_mode,
         "sheet_name": b.sheet_name,
         "data_start_row": b.data_start_row,
-        "column_mappings": list(b.mapping_snapshot_json or []),
-        "available_columns": list(b.available_columns_json or []),
-        "issues": list(b.issues_json or []),
+        "column_mappings": [] if omit_staging_blobs else list(b.mapping_snapshot_json or []),
+        "available_columns": [] if omit_staging_blobs else list(b.available_columns_json or []),
+        "issues": [] if omit_staging_blobs else list(b.issues_json or []),
         "total_rows": b.total_rows,
         "valid_rows": b.valid_rows,
         "warning_count": b.warning_count,

@@ -154,7 +154,10 @@ class AppService {
 		return plainMatch?.[1]?.trim() || fallback;
 	}
 
-	private async downloadViaFetch(path: string, fallbackName: string): Promise<string> {
+	private async downloadViaFetch(
+		path: string,
+		fallbackName: string
+	): Promise<{ filename: string; exportCount: number | null }> {
 		const res = await fetch(`${this.apiBase}${path}`, { credentials: 'include' });
 		if (!res.ok) {
 			let msg = `Unduhan gagal (${res.status})`;
@@ -171,8 +174,10 @@ class AppService {
 		}
 		const blob = await res.blob();
 		const fname = this.filenameFromDisposition(res.headers.get('content-disposition'), fallbackName);
+		const rawCount = res.headers.get('x-export-count');
+		const exportCount = rawCount !== null && /^\d+$/.test(rawCount) ? Number(rawCount) : null;
 		triggerDownload(blob, fname);
-		return fname;
+		return { filename: fname, exportCount };
 	}
 
 	constructor() {
@@ -211,7 +216,6 @@ class AppService {
 
 	async hydrateFromBackend(throwOnError = false): Promise<void> {
 		try {
-			// shortcut: role-scoped bootstrap keeps existing synchronous reactive views clean; switch individual views to paginated endpoints if rows exceed ~5k
 			const data = await this.apiJson<{
 				user: UserAccount;
 				template: MappingTemplate;
@@ -411,7 +415,7 @@ class AppService {
 
 		const buffer = await file.arrayBuffer();
 		const sha256 = await computeSha256Hex(buffer);
-		const parsed = parseExcelWorkbook(buffer, this.template);
+		const parsed = await parseExcelWorkbook(buffer, this.template);
 
 		const existingPpat = this.db.ppats.find((p) => p.nik_notaris === parsed.raw_nik_notaris) ?? null;
 		const existingPeriodBatches = this.db.batches.filter(
@@ -793,13 +797,16 @@ class AppService {
 
 		let priorAkta: number | null = null;
 		let priorNilai: number | null = null;
-		if (filter.month && filter.month > 1) {
+		let priorSetoran: number | null = null;
+		if (filter.month) {
 			const priorRows = this.filterActiveTransactions({
 				...filter,
-				month: filter.month - 1
+				year: filter.month === 1 ? filter.year - 1 : filter.year,
+				month: filter.month === 1 ? 12 : filter.month - 1
 			});
 			priorAkta = priorRows.length;
 			priorNilai = priorRows.reduce((a, r) => a + r.nilai_pengalihan, 0);
+			priorSetoran = priorRows.reduce((a, r) => a + r.jumlah_setoran, 0);
 		}
 
 		const totalNilai = rows.reduce((a, r) => a + r.nilai_pengalihan, 0);
@@ -845,6 +852,7 @@ class AppService {
 			anomaly_out_of_period: outOfPeriod,
 			prior_period_akta: priorAkta,
 			prior_period_nilai: priorNilai,
+			prior_period_setoran: priorSetoran,
 			finding_headline: finding,
 			last_updated_at: latestBatch?.committed_at ?? '2026-12-28T09:00:00+08:00'
 		};
@@ -990,6 +998,90 @@ class AppService {
 		});
 	}
 
+	private buildDashboardQueryParams(filter: DashboardFilter): URLSearchParams {
+		const params = new URLSearchParams({ year: String(filter.year) });
+		if (filter.month) params.set('month', String(filter.month));
+		if (filter.section_ids?.length) params.set('section_id', filter.section_ids.join(','));
+		if (filter.ppat_id) params.set('ppat_id', String(filter.ppat_id));
+		if (filter.jenis_transaksi_code) params.set('jenis_transaksi_code', filter.jenis_transaksi_code);
+		if (filter.objek_kec) params.set('objek_kec', filter.objek_kec);
+		if (filter.anomaly_type) params.set('anomaly_type', filter.anomaly_type);
+		if (filter.search?.trim()) params.set('search', filter.search.trim());
+		return params;
+	}
+
+	async fetchDashboardSummary(filter: DashboardFilter): Promise<DashboardSummary> {
+		if (!this.isLiveApi) return this.getDashboardSummary(filter);
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = this.buildDashboardQueryParams(filter);
+		return this.apiJson<DashboardSummary>(`/dashboard/summary?${params.toString()}`);
+	}
+
+	async fetchMonthlyTrends(filter: DashboardFilter): Promise<MonthlyTrendPoint[]> {
+		if (!this.isLiveApi) return this.getMonthlyTrends(filter);
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = this.buildDashboardQueryParams({ ...filter, month: null });
+		return this.apiJson<MonthlyTrendPoint[]>(`/dashboard/trends?${params.toString()}`);
+	}
+
+	async fetchBreakdowns(filter: DashboardFilter): Promise<{
+		byJenis: BreakdownItem[];
+		byKecamatan: BreakdownItem[];
+		byPpat: BreakdownItem[];
+		bySection: BreakdownItem[];
+		distinctKecamatan: string[];
+	}> {
+		if (!this.isLiveApi) return this.getBreakdowns(filter);
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = this.buildDashboardQueryParams(filter);
+		const res = await this.apiJson<{
+			byJenis: BreakdownItem[];
+			byKecamatan: BreakdownItem[];
+			byPpat: BreakdownItem[];
+			bySection: BreakdownItem[];
+			distinctKecamatan?: string[];
+		}>(`/dashboard/breakdown?${params.toString()}`);
+		return {
+			...res,
+			distinctKecamatan:
+				res.distinctKecamatan ??
+				res.byKecamatan
+					.map((k) => k.label)
+					.filter((k) => k !== 'Tidak disebutkan')
+					.sort()
+		};
+	}
+
+	async fetchTransactions(
+		filter: DashboardFilter,
+		opts: {
+			page: number;
+			pageSize: number;
+			sortBy?:
+				| 'tgl_akta'
+				| 'nilai_pengalihan'
+				| 'total_njop'
+				| 'jumlah_setoran'
+				| 'no_akta'
+				| 'ppat_nama'
+				| 'status';
+			sortDir?: 'asc' | 'desc';
+		}
+	): Promise<TransactionListResponse> {
+		if (!this.isLiveApi) {
+			const fallbackSort =
+				opts.sortBy === 'ppat_nama' || opts.sortBy === 'status' ? 'tgl_akta' : opts.sortBy;
+			return this.queryTransactions(filter, { ...opts, sortBy: fallbackSort });
+		}
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = this.buildDashboardQueryParams(filter);
+		params.set('page', String(opts.page));
+		params.set('page_size', String(Math.min(200, Math.max(1, opts.pageSize))));
+		if (opts.sortBy) params.set('sort_by', opts.sortBy);
+		if (opts.sortDir) params.set('sort_dir', opts.sortDir);
+		return this.apiJson<TransactionListResponse>(`/transactions?${params.toString()}`);
+	}
+
 	queryTransactions(
 		filter: DashboardFilter,
 		opts: {
@@ -1025,7 +1117,6 @@ class AppService {
 
 	async exportScopedTransactions(filter: DashboardFilter, format: 'xlsx' | 'csv'): Promise<number> {
 		const user = this.requireAuth(['PENGAWASAN', 'PKD']);
-		const rows = this.filterActiveTransactions(filter);
 		const scopeSlug =
 			user.role === 'PENGAWASAN'
 				? (user.section_name ?? 'Pengawasan').replace(/\s+/g, '_')
@@ -1036,23 +1127,16 @@ class AppService {
 		const fallbackName = `Transaksi_PPAT_${scopeSlug}_${periodSlug}.${format}`;
 
 		if (this.isLiveApi) {
-			const params = new URLSearchParams({ format, year: String(filter.year) });
-			if (filter.month) params.set('month', String(filter.month));
-			if (filter.section_ids?.length) {
-				params.set('section_id', filter.section_ids.join(','));
-			}
-			if (filter.ppat_id) params.set('ppat_id', String(filter.ppat_id));
-			if (filter.jenis_transaksi_code) params.set('jenis_transaksi_code', filter.jenis_transaksi_code);
-			if (filter.objek_kec) params.set('objek_kec', filter.objek_kec);
-			if (filter.anomaly_type) params.set('anomaly_type', filter.anomaly_type);
-			if (filter.search) params.set('search', filter.search);
+			const params = this.buildDashboardQueryParams(filter);
+			params.set('format', format);
 			try {
-				const fname = await this.downloadViaFetch(
+				const { filename: fname, exportCount } = await this.downloadViaFetch(
 					`/transactions/export?${params.toString()}`,
 					fallbackName
 				);
-				this.showToast(`Download selesai: ${fname} (${rows.length} baris).`, 'success');
-				return rows.length;
+				const count = exportCount ?? 0;
+				this.showToast(`Download selesai: ${fname} (${count} baris).`, 'success');
+				return count;
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : 'Gagal mengunduh berkas.';
 				this.showToast(msg, 'error');
@@ -1060,8 +1144,9 @@ class AppService {
 			}
 		}
 
+		const rows = this.filterActiveTransactions(filter);
 		if (format === 'xlsx') {
-			exportTransactionsToXlsx(rows, fallbackName);
+			await exportTransactionsToXlsx(rows, fallbackName);
 		} else {
 			exportTransactionsToCsv(rows, fallbackName);
 		}
@@ -1096,27 +1181,12 @@ class AppService {
 		});
 	}
 
-	getBatchVersionHistory(batchId: number): ReportBatch[] {
-		this.requireAuth(['PKD']);
-		const target = this.db.batches.find((b) => b.id === batchId);
-		if (!target) return [];
-		return this.db.batches
-			.filter(
-				(b) =>
-					b.status === 'COMMITTED' &&
-					b.ppat_id === target.ppat_id &&
-					b.period_year === target.period_year &&
-					b.period_month === target.period_month
-			)
-			.sort((a, b) => b.version_no - a.version_no);
-	}
-
 	async downloadRawSoftCopy(batchId: number): Promise<string> {
 		this.requireAuth(['PKD']);
 		const batch = this.db.batches.find((b) => b.id === batchId && b.status === 'COMMITTED');
 		if (this.isLiveApi) {
 			try {
-				const fname = await this.downloadViaFetch(
+				const { filename: fname } = await this.downloadViaFetch(
 					`/batches/${batchId}/raw-download`,
 					batch?.original_filename ?? `Laporan_PPAT_${batchId}.xlsx`
 				);
@@ -1137,7 +1207,7 @@ class AppService {
 			const batchRows = this.db.transactions
 				.filter((t) => t.batch_id === batch.id)
 				.sort((a, b) => a.row_no - b.row_no);
-			blob = buildRawTemplateWorkbookBlob({
+			blob = await buildRawTemplateWorkbookBlob({
 				nama_notaris: batch.nama_notaris,
 				nik_notaris: batch.nik_notaris,
 				period_month: batch.period_month,
@@ -1238,7 +1308,7 @@ class AppService {
 		ppatId: number,
 		patch: { nama_notaris?: string; wilayah_kerja?: string; status?: PPATStatus }
 	): Promise<PPATRecord> {
-		this.requireAuth(['PKD']);
+		const user = this.requireAuth(['PKD']);
 		if (this.isLiveApi) {
 			const updated = await this.apiJson<PPATRecord>(`/ppat/${ppatId}`, {
 				method: 'PATCH',
@@ -1250,6 +1320,11 @@ class AppService {
 		}
 		const ppat = this.db.ppats.find((p) => p.id === ppatId);
 		if (!ppat) throw new Error('Data PPAT tidak ditemukan.');
+		if (patch.status === 'ASSIGNED' && ppat.assigned_section_id === null) {
+			throw new Error(
+				'Pilih Seksi Pengawasan terlebih dahulu melalui menu Tugaskan Seksi sebelum mengaktifkan status ASSIGNED.'
+			);
+		}
 		if (patch.nama_notaris !== undefined && patch.nama_notaris.trim()) {
 			ppat.nama_notaris = patch.nama_notaris.trim();
 			for (const b of this.db.batches) {
@@ -1260,7 +1335,41 @@ class AppService {
 			}
 		}
 		if (patch.wilayah_kerja !== undefined) ppat.wilayah_kerja = patch.wilayah_kerja.trim();
-		if (patch.status !== undefined) ppat.status = patch.status;
+		if (patch.status !== undefined) {
+			if (patch.status === 'UNASSIGNED' && ppat.assigned_section_id !== null) {
+				const prevId = ppat.assigned_section_id;
+				const prevName = ppat.assigned_section_name;
+				ppat.assigned_section_id = null;
+				ppat.assigned_section_name = null;
+				for (const b of this.db.batches) {
+					if (b.ppat_id === ppat.id) {
+						b.assigned_section_id = null;
+						b.assigned_section_name = null;
+					}
+				}
+				for (const t of this.db.transactions) {
+					if (t.ppat_id === ppat.id) {
+						t.section_id = null;
+						t.section_name = null;
+					}
+				}
+				this.db.assignment_history = [
+					{
+						id: Math.max(0, ...this.db.assignment_history.map((h) => h.id)) + 1,
+						ppat_id: ppat.id,
+						from_section_id: prevId,
+						from_section_name: prevName,
+						to_section_id: null,
+						to_section_name: null,
+						assigned_by_name: user.full_name,
+						reason: 'Status diubah ke Belum Ditugaskan oleh Seksi PKD',
+						assigned_at: new Date().toISOString()
+					},
+					...this.db.assignment_history
+				];
+			}
+			ppat.status = patch.status;
+		}
 		ppat.updated_at = new Date().toISOString();
 
 		this.recordAudit(
@@ -1297,12 +1406,18 @@ class AppService {
 			if (!ppat) continue;
 			const prevId = ppat.assigned_section_id;
 			const prevName = ppat.assigned_section_name;
-			if (prevId === (targetSec?.id ?? null)) continue;
+			const expectedStatus: PPATStatus = targetSec ? 'ASSIGNED' : 'UNASSIGNED';
+			if (
+				prevId === (targetSec?.id ?? null) &&
+				(ppat.status === 'INACTIVE' || ppat.status === expectedStatus)
+			) {
+				continue;
+			}
 
 			ppat.assigned_section_id = targetSec?.id ?? null;
 			ppat.assigned_section_name = targetSec?.name ?? null;
 			if (ppat.status !== 'INACTIVE') {
-				ppat.status = targetSec ? 'ASSIGNED' : 'UNASSIGNED';
+				ppat.status = expectedStatus;
 			}
 			ppat.updated_at = new Date().toISOString();
 
