@@ -388,19 +388,6 @@
 			</div>
 		</section>
 	</div>
-
-	<section class="panel" style="margin-bottom: var(--gap);">
-		<div class="panel-header">
-			<h2>Pemeriksaan laporan otomatis</h2>
-			<span class="panel-meta">Saat Excel diunggah</span>
-		</div>
-		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; font-size: 13px; color: var(--muted);">
-			<div><strong style="color: var(--text);">1. Arsip berkas asli:</strong> SHA-256 tersimpan untuk PKD</div>
-			<div><strong style="color: var(--text);">2. NIK notaris baru:</strong> Menunggu penugasan seksi/AR</div>
-			<div><strong style="color: var(--text);">3. Duplikat notaris &amp; periode:</strong> Mengganti data lama</div>
-			<div><strong style="color: var(--text);">4. Pengecualian NTPN:</strong> {appService.template.ntpn_exempt_codes.join(', ')}</div>
-		</div>
-	</section>
 {:else}
 	<!-- STAGING PREVIEW & MAPPING WORKBENCH -->
 	{#if stagingBatch.replaces_batch_id}
