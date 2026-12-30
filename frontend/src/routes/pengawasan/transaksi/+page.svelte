@@ -5,6 +5,7 @@
 	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import type {
 		AnomalyFilterType,
+		ARRecord,
 		DashboardFilter,
 		JenisTransaksiCode,
 		MultiSelectOption,
@@ -157,11 +158,14 @@
 	let filterYear = $state(Number(page.url.searchParams.get('year')) || new Date().getFullYear());
 	let filterMonths = $state<number[]>(readIntList(page.url.searchParams, 'months', 'month'));
 	let filterSection = $state<SectionKey[]>(readSections(page.url.searchParams));
+	let filterArIds = $state<number[]>(readIntList(page.url.searchParams, 'ar', 'ar_ids'));
+	let arList = $state<ARRecord[]>([]);
 	let filterPpats = $state<number[]>(readIntList(page.url.searchParams, 'ppats', 'ppat', 'ppat_id'));
 	let filterJenisList = $state<JenisTransaksiCode[]>(
 		readStrList<JenisTransaksiCode>(page.url.searchParams, 'jenis')
 	);
 	let filterKecs = $state<string[]>(readStrList(page.url.searchParams, 'kec'));
+	let filterKels = $state<string[]>(readStrList(page.url.searchParams, 'kel'));
 	let filterAnomalies = $state<AnomalyFilterType[]>(
 		readStrList<AnomalyFilterType>(page.url.searchParams, 'anomaly')
 	);
@@ -181,6 +185,7 @@
 	let selectedTx = $state<PPATTransaction | null>(null);
 	let exportMsg = $state('');
 	let kecList = $state<string[]>([]);
+	let kelList = $state<string[]>([]);
 
 	onMount(() => {
 		if (typeof localStorage !== 'undefined') {
@@ -188,6 +193,7 @@
 		}
 		if (appService.isLiveApi && appService.currentUser) {
 			appService.hydrateFromBackend();
+			appService.fetchArList().then((rows) => (arList = rows)).catch(() => null);
 		}
 	});
 
@@ -206,7 +212,9 @@
 	}
 
 	const colVisible = (key: OptionalColKey) => !hiddenCols.has(key);
-	const visibleColCount = $derived(4 + OPTIONAL_COLS.filter((c) => !hiddenCols.has(c.key)).length);
+	const visibleColCount = $derived(
+		3 + (isPkd ? 1 : 0) + OPTIONAL_COLS.filter((c) => !hiddenCols.has(c.key)).length + (colVisible('pihak') ? 1 : 0)
+	);
 
 	$effect(() => {
 		if (appService.globalSearch) {
@@ -220,9 +228,11 @@
 		month: filterMonths.length === 1 ? filterMonths[0] : null,
 		months: filterMonths.length ? filterMonths : undefined,
 		section_ids: isPkd ? filterSection : undefined,
+		ar_ids: filterArIds.length ? filterArIds : undefined,
 		ppat_ids: filterPpats.length ? filterPpats : undefined,
 		jenis_codes: filterJenisList.length ? filterJenisList : undefined,
 		objek_kecs: filterKecs.length ? filterKecs : undefined,
+		objek_desa_kels: filterKels.length ? filterKels : undefined,
 		anomaly_types: filterAnomalies.length ? filterAnomalies : undefined,
 		search: searchQuery
 	});
@@ -233,9 +243,11 @@
 		const params = new URLSearchParams({ year: String(filterYear) });
 		if (filterMonths.length) params.set('months', filterMonths.join(','));
 		if (isPkd && filterSection.length) params.set('section', filterSection.join(','));
+		if (filterArIds.length) params.set('ar', filterArIds.join(','));
 		if (filterPpats.length) params.set('ppats', filterPpats.join(','));
 		if (filterJenisList.length) params.set('jenis', filterJenisList.join(','));
 		if (filterKecs.length) params.set('kec', filterKecs.join(','));
+		if (filterKels.length) params.set('kel', filterKels.join(','));
 		if (filterAnomalies.length) params.set('anomaly', filterAnomalies.join(','));
 		if (searchQuery.trim()) params.set('q', searchQuery.trim());
 		if (groupBy !== 'none') params.set('group', groupBy);
@@ -248,6 +260,25 @@
 		if (target !== `${page.url.pathname}${page.url.search}`) {
 			goto(target, { replaceState: true, noScroll: true, keepFocus: true });
 		}
+	});
+
+	const arOptions = $derived.by<MultiSelectOption<number>[]>(() => {
+		const pickedSecIds = isPkd
+			? filterSection.filter((v): v is number => typeof v === 'number')
+			: appService.currentUser?.section_id
+				? [appService.currentUser.section_id]
+				: [];
+		const onlyUnassigned = isPkd && filterSection.length === 1 && filterSection[0] === 'UNASSIGNED';
+		const eligible = onlyUnassigned
+			? []
+			: pickedSecIds.length > 0
+				? arList.filter((a) => a.section_id !== null && pickedSecIds.includes(a.section_id))
+				: arList;
+		return eligible.map((a) => ({
+			value: a.id,
+			label: a.nama,
+			sublabel: a.section_name ?? (a.nip || undefined)
+		}));
 	});
 
 	let livePpatExtra = $state<{ id: number; nama: string }[]>([]);
@@ -275,21 +306,26 @@
 	$effect(() => {
 		if (!appService.currentUser) return;
 		if (!appService.isLiveApi) {
-			kecList = appService.getBreakdowns({
+			const br = appService.getBreakdowns({
 				year: filterYear,
 				month: null,
-				section_ids: isPkd ? filterSection : undefined
-			}).distinctKecamatan;
+				section_ids: isPkd ? filterSection : undefined,
+				objek_kecs: filterKecs.length ? filterKecs : undefined
+			});
+			kecList = br.distinctKecamatan;
+			kelList = br.distinctKelurahan;
 			return;
 		}
 		appService
 			.fetchBreakdowns({
 				year: filterYear,
 				month: null,
-				section_ids: isPkd ? [...filterSection] : undefined
+				section_ids: isPkd ? [...filterSection] : undefined,
+				objek_kecs: filterKecs.length ? [...filterKecs] : undefined
 			})
 			.then((res) => {
 				kecList = res.distinctKecamatan;
+				kelList = res.distinctKelurahan;
 				livePpatExtra = res.byPpat
 					.map((b) => ({ id: Number(b.key), nama: b.label }))
 					.filter((x) => Number.isFinite(x.id) && x.id > 0);
@@ -298,6 +334,9 @@
 	});
 	const kecOptions = $derived<MultiSelectOption<string>[]>(
 		kecList.map((k) => ({ value: k, label: k }))
+	);
+	const kelOptions = $derived<MultiSelectOption<string>[]>(
+		kelList.map((k) => ({ value: k, label: k }))
 	);
 
 	const sort = page.url.searchParams.get('sort');
@@ -336,8 +375,10 @@
 			section_ids: activeFilter.section_ids ? [...activeFilter.section_ids] : undefined,
 			months: activeFilter.months ? [...activeFilter.months] : undefined,
 			ppat_ids: activeFilter.ppat_ids ? [...activeFilter.ppat_ids] : undefined,
+			ar_ids: activeFilter.ar_ids ? [...activeFilter.ar_ids] : undefined,
 			jenis_codes: activeFilter.jenis_codes ? [...activeFilter.jenis_codes] : undefined,
 			objek_kecs: activeFilter.objek_kecs ? [...activeFilter.objek_kecs] : undefined,
+			objek_desa_kels: activeFilter.objek_desa_kels ? [...activeFilter.objek_desa_kels] : undefined,
 			anomaly_types: activeFilter.anomaly_types ? [...activeFilter.anomaly_types] : undefined
 		};
 		const rawSortId = sorting[0]?.id ?? 'tgl_akta';
@@ -630,9 +671,11 @@
 			searchQuery.trim() ||
 				filterMonths.length ||
 				filterSection.length ||
+				filterArIds.length ||
 				filterPpats.length ||
 				filterJenisList.length ||
 				filterKecs.length ||
+				filterKels.length ||
 				filterAnomalies.length
 		)
 	);
@@ -642,9 +685,11 @@
 		appService.globalSearch = '';
 		filterMonths = [];
 		filterSection = [];
+		filterArIds = [];
 		filterPpats = [];
 		filterJenisList = [];
 		filterKecs = [];
+		filterKels = [];
 		filterAnomalies = [];
 		selectedTxIds = new Set();
 	}
@@ -662,6 +707,14 @@
 				id: `m-${m}`,
 				label: `Bulan: ${monthLabel(m, true)}`,
 				remove: () => (filterMonths = filterMonths.filter((x) => x !== m))
+			});
+		}
+		for (const aid of filterArIds) {
+			const ar = arList.find((a) => a.id === aid);
+			chips.push({
+				id: `ar-${aid}`,
+				label: `AR: ${ar?.nama ?? `#${aid}`}`,
+				remove: () => (filterArIds = filterArIds.filter((x) => x !== aid))
 			});
 		}
 		for (const pid of filterPpats) {
@@ -684,6 +737,13 @@
 				id: `k-${k}`,
 				label: `Kec. ${k}`,
 				remove: () => (filterKecs = filterKecs.filter((x) => x !== k))
+			});
+		}
+		for (const k of filterKels) {
+			chips.push({
+				id: `kel-${k}`,
+				label: `Kel. ${k}`,
+				remove: () => (filterKels = filterKels.filter((x) => x !== k))
 			});
 		}
 		for (const a of filterAnomalies) {
@@ -766,7 +826,25 @@
 	/>
 
 	{#if isPkd}
-		<SectionFilter selected={filterSection} onchange={(ids) => { filterSection = ids; filterPpats = []; }} />
+		<SectionFilter
+			selected={filterSection}
+			onchange={(ids) => {
+				filterSection = ids;
+				filterPpats = [];
+				const allowed = new Set(arOptions.map((o) => o.value));
+				filterArIds = filterArIds.filter((id) => allowed.has(id));
+			}}
+		/>
+	{/if}
+
+	{#if arOptions.length > 0 || filterArIds.length > 0}
+		<MultiSelect
+			options={arOptions}
+			selected={filterArIds}
+			placeholder="Semua AR"
+			searchPlaceholder="Cari nama / seksi AR..."
+			onchange={(vals) => (filterArIds = vals)}
+		/>
 	{/if}
 
 	<MultiSelect
@@ -790,6 +868,14 @@
 		placeholder="Semua kecamatan"
 		searchPlaceholder="Cari kecamatan..."
 		onchange={(vals) => (filterKecs = vals)}
+	/>
+
+	<MultiSelect
+		options={kelOptions}
+		selected={filterKels}
+		placeholder="Semua kelurahan"
+		searchPlaceholder="Cari kelurahan / desa..."
+		onchange={(vals) => (filterKels = vals)}
 	/>
 
 	<MultiSelect
@@ -856,21 +942,6 @@
 			/>
 		</div>
 
-		<MultiSelect
-			options={ppatOptions}
-			selected={filterPpats}
-			placeholder="Semua PPAT ({scopedPpats.length})"
-			searchPlaceholder="Cari nama / NIK PPAT..."
-			onchange={(vals) => (filterPpats = vals)}
-		/>
-
-		<MultiSelect
-			options={JENIS_OPTIONS}
-			selected={filterJenisList}
-			placeholder="Semua jenis"
-			onchange={(vals) => (filterJenisList = vals)}
-		/>
-
 		<div style="display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;">
 			<label for="group-by-select" class="panel-meta" style="font-weight: 500; white-space: nowrap; margin: 0;">Kelompokkan:</label>
 			<select id="group-by-select" class="control-select" bind:value={groupBy} style="height: 36px;">
@@ -919,13 +990,18 @@
 								<span>Tgl & No. Akta {sortIndicator('tgl_akta')}</span>
 							</button>
 						</th>
-						<th>
-							<button type="button" class="sort-btn" onclick={() => toggleSort('ppat_nama')}>
-								<span>PPAT Pelapor {sortIndicator('ppat_nama')}</span>
-							</button>
-						</th>
+						{#if isPkd}
+							<th>
+								<button type="button" class="sort-btn" onclick={() => toggleSort('ppat_nama')}>
+									<span>PPAT Pelapor {sortIndicator('ppat_nama')}</span>
+								</button>
+							</th>
+						{/if}
 						{#if colVisible('jenis')}<th>Jenis</th>{/if}
-						{#if colVisible('pihak')}<th>Penjual → Pembeli</th>{/if}
+						{#if colVisible('pihak')}
+							<th>Penjual</th>
+							<th>Pembeli</th>
+						{/if}
 						{#if colVisible('hak')}<th>Jenis &amp; No. Hak</th>{/if}
 						{#if colVisible('kec')}<th>Kecamatan & NOP</th>{/if}
 						{#if colVisible('njop')}
@@ -966,15 +1042,14 @@
 								<span class="num" style="font-weight: 500;">{formatDateID(row.tgl_akta)}</span>
 								<span class="cell-sub mono-id">{row.no_akta}</span>
 							</td>
-							<td>
-								<span>{row.ppat_nama}</span>
-								<span class="cell-sub">
-									{monthLabel(row.period_month, true)} {row.period_year}
-									{#if isPkd}
-										· {row.section_name ?? 'Belum ditugaskan'}
-									{/if}
-								</span>
-							</td>
+							{#if isPkd}
+								<td>
+									<span>{row.ppat_nama}</span>
+									<span class="cell-sub">
+										{monthLabel(row.period_month, true)} {row.period_year} · {row.section_name ?? 'Belum ditugaskan'}
+									</span>
+								</td>
+							{/if}
 							{#if colVisible('jenis')}<td>{row.jenis_transaksi}</td>{/if}
 							{#if colVisible('pihak')}
 								<td>
@@ -982,7 +1057,9 @@
 									{#if row.penjual_npwp_nik}
 										<span class="cell-sub mono-id" style="font-size: 11px;">{row.penjual_npwp_nik}</span>
 									{/if}
-									<span class="cell-sub">→ {row.pembeli_nama}</span>
+								</td>
+								<td>
+									<span>{row.pembeli_nama}</span>
 									{#if row.pembeli_npwp_nik}
 										<span class="cell-sub mono-id" style="font-size: 11px;">{row.pembeli_npwp_nik}</span>
 									{/if}

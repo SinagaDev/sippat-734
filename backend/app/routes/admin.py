@@ -1,9 +1,12 @@
 import csv
 import io
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
 import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -807,6 +810,50 @@ def update_ar(
     return serialize_ar(loaded)
 
 
+def _build_template_xlsx(sheet_title: str, headers: list[str], rows: list[list[str]], text_cols: set[int]) -> bytes:
+    """Build a styled Excel (.xlsx) import template preserving text format on ID/NIP/NPWP columns."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+    header_fill = PatternFill(start_color="061F49", end_color="061F49", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    for r_idx, row in enumerate(rows, start=2):
+        for c_idx, val in enumerate(row, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=str(val))
+            if c_idx in text_cols:
+                cell.number_format = "@"
+    for col_idx, header in enumerate(headers, start=1):
+        max_len = max([len(str(header))] + [len(str(r[col_idx - 1])) for r in rows if col_idx - 1 < len(r)])
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = min(max(max_len + 4, 14), 38)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.get("/admin/ar/template")
+def download_ar_template(
+    _user: User = Depends(require_roles("PKD")),
+):
+    headers = ["nip", "nama", "section_code", "username", "is_active"]
+    rows = [
+        ["199104122015021001", "Budi Hartono, S.E.", "PENGAWASAN_1", "pengawasan1", "true"],
+        ["199308192016122003", "Sari Puspita, A.Md.Pjk.", "PENGAWASAN_2", "", "true"],
+    ]
+    data = _build_template_xlsx("Master AR", headers, rows, text_cols={1})
+    fname = "Contoh_Import_Master_AR.xlsx"
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
+    )
+
+
 @router.post("/admin/ar/import")
 async def import_ar_file(
     request: Request,
@@ -930,6 +977,7 @@ def delete_ar(
 def list_wp(
     search: str | None = Query(None),
     section_id: str | None = Query(None),
+    ar_id: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
@@ -946,13 +994,32 @@ def list_wp(
         stmt = stmt.where(WPMaster.assigned_section_id == user.section_id)
         count_stmt = count_stmt.where(WPMaster.assigned_section_id == user.section_id)
     elif section_id:
-        if section_id == "UNASSIGNED":
-            stmt = stmt.where(WPMaster.assigned_section_id.is_(None))
-            count_stmt = count_stmt.where(WPMaster.assigned_section_id.is_(None))
-        elif section_id.isdigit():
-            sid = int(section_id)
-            stmt = stmt.where(WPMaster.assigned_section_id == sid)
-            count_stmt = count_stmt.where(WPMaster.assigned_section_id == sid)
+        sec_tokens = [t.strip() for t in section_id.split(",") if t.strip()]
+        sec_ids = [int(t) for t in sec_tokens if t.isdigit()]
+        inc_null = "UNASSIGNED" in sec_tokens
+        conds = []
+        if sec_ids:
+            conds.append(WPMaster.assigned_section_id.in_(sec_ids))
+        if inc_null:
+            conds.append(WPMaster.assigned_section_id.is_(None))
+        if conds:
+            sec_cond = or_(*conds) if len(conds) > 1 else conds[0]
+            stmt = stmt.where(sec_cond)
+            count_stmt = count_stmt.where(sec_cond)
+
+    if ar_id:
+        ar_tokens = [t.strip() for t in ar_id.split(",") if t.strip()]
+        ar_ids = [int(t) for t in ar_tokens if t.isdigit()]
+        ar_inc_null = "UNASSIGNED" in ar_tokens
+        ar_conds = []
+        if ar_ids:
+            ar_conds.append(WPMaster.assigned_ar_id.in_(ar_ids))
+        if ar_inc_null:
+            ar_conds.append(WPMaster.assigned_ar_id.is_(None))
+        if ar_conds:
+            ar_cond = or_(*ar_conds) if len(ar_conds) > 1 else ar_conds[0]
+            stmt = stmt.where(ar_cond)
+            count_stmt = count_stmt.where(ar_cond)
 
     if search and search.strip():
         q = f"%{search.strip()}%"
@@ -1099,6 +1166,63 @@ def bulk_assign_wp(
     record_audit(db, user, "WP_BULK_ASSIGN", "WP_MASTER", str(len(rows)), f"Bulk assign {len(rows)} Wajib Pajak", get_client_ip(request))
     db.commit()
     return {"ok": True, "count": len(rows)}
+
+
+@router.get("/admin/wp/template")
+def download_wp_template(
+    _user: User = Depends(require_roles("PKD")),
+):
+    headers = [
+        "NPWP",
+        "NPWP16",
+        "NOMOR_IDENTITAS_AKTA",
+        "NAMA_WP",
+        "ALAMAT",
+        "KELURAHAN",
+        "KECAMATAN",
+        "KOTA",
+        "STATUS_WP",
+        "JENIS_WP",
+        "NIP_AR",
+        "NAMA_AR",
+    ]
+    rows = [
+        [
+            "6310010000934442",
+            "0063100100009344",
+            "6310011204780001",
+            "Aditya Pratama",
+            "Jl. Raya Batulicin No. 12",
+            "Batulicin",
+            "Batulicin",
+            "Kab. Tanah Bumbu",
+            "NORMAL",
+            "OP",
+            "199104122015021001",
+            "Budi Hartono, S.E.",
+        ],
+        [
+            "0123456789734000",
+            "0012345678973400",
+            "",
+            "PT Batulicin Mandiri Sejahtera",
+            "Jl. Transmigrasi Km. 4",
+            "Bersujud",
+            "Simpang Empat",
+            "Kab. Tanah Bumbu",
+            "NORMAL",
+            "BADAN",
+            "199308192016122003",
+            "Sari Puspita, A.Md.Pjk.",
+        ],
+    ]
+    data = _build_template_xlsx("Master WP", headers, rows, text_cols={1, 2, 3, 11})
+    fname = "Contoh_Import_Master_WP.xlsx"
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
+    )
 
 
 @router.post("/admin/wp/import")

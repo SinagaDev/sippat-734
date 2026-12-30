@@ -90,6 +90,21 @@ def _anomaly_clause(anomaly_type: str):
     return None
 
 
+def _normalize_wp_rows(rows) -> set[str]:
+    out: set[str] = set()
+    for npwp, npwp16, nik in rows:
+        for val in (npwp, npwp16, nik):
+            if val and str(val).strip():
+                s = str(val).strip()
+                out.add(s)
+                digits = re.sub(r"\D+", "", s)
+                if digits:
+                    out.add(digits)
+                    if len(digits) == 15:
+                        out.add(digits.zfill(16))
+    return out
+
+
 def _get_pengawasan_wp_set(db: Session, user: User) -> set[str] | None:
     """Return allowed WP NPWP / NPWP16 / NIK set for PENGAWASAN users (None means unrestricted for PKD)."""
     if user.role != "PENGAWASAN":
@@ -111,18 +126,20 @@ def _get_pengawasan_wp_set(db: Session, user: User) -> set[str] | None:
                 WPMaster.assigned_section_id == user.section_id
             )
         ).all()
-    out: set[str] = set()
-    for npwp, npwp16, nik in rows:
-        for val in (npwp, npwp16, nik):
-            if val and str(val).strip():
-                s = str(val).strip()
-                out.add(s)
-                digits = re.sub(r"\D+", "", s)
-                if digits:
-                    out.add(digits)
-                    if len(digits) == 15:
-                        out.add(digits.zfill(16))
-    return out
+    return _normalize_wp_rows(rows)
+
+
+def _get_wp_set_for_ar_ids(db: Session, ar_ids: list[int], user: User) -> set[str]:
+    if not ar_ids:
+        return set()
+    q = select(WPMaster.npwp_nik, WPMaster.npwp16, WPMaster.nik).where(
+        WPMaster.assigned_ar_id.in_(ar_ids)
+    )
+    if user.role == "PENGAWASAN":
+        if not user.section_id:
+            return set()
+        q = q.where(WPMaster.assigned_section_id == user.section_id)
+    return _normalize_wp_rows(db.execute(q).all())
 
 
 def _build_active_tx_filter_stmt(
@@ -141,6 +158,9 @@ def _build_active_tx_filter_stmt(
     ppat_ids: str | None = None,
     jenis_codes: str | None = None,
     objek_kecs: str | None = None,
+    objek_desa_kel: str | None = None,
+    objek_desa_kels: str | None = None,
+    ar_ids: str | None = None,
     anomaly_types: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
@@ -174,6 +194,19 @@ def _build_active_tx_filter_stmt(
     else:
         stmt = _filter_sections(stmt, eff_scope)
 
+    eff_ar_ids = _parse_int_csv(ar_ids, "ar_ids")
+    if eff_ar_ids:
+        ar_wp_set = _get_wp_set_for_ar_ids(db, eff_ar_ids, user)
+        if not ar_wp_set:
+            stmt = stmt.where(PPATTransaction.id == -1)
+        else:
+            stmt = stmt.where(
+                or_(
+                    PPATTransaction.penjual_npwp_nik.in_(ar_wp_set),
+                    PPATTransaction.pembeli_npwp_nik.in_(ar_wp_set),
+                )
+            )
+
     eff_ppat_ids = _parse_int_csv(ppat_ids, "ppat_ids")
     if not eff_ppat_ids and ppat_id is not None:
         eff_ppat_ids = [ppat_id]
@@ -191,6 +224,12 @@ def _build_active_tx_filter_stmt(
         eff_kecs = [objek_kec]
     if eff_kecs:
         stmt = stmt.where(PPATTransaction.objek_kec.in_(eff_kecs))
+
+    eff_kels = _parse_str_csv(objek_desa_kels)
+    if not eff_kels and objek_desa_kel:
+        eff_kels = [objek_desa_kel]
+    if eff_kels:
+        stmt = stmt.where(PPATTransaction.objek_desa_kel.in_(eff_kels))
 
     eff_anoms = _parse_str_csv(anomaly_types)
     if not eff_anoms and anomaly_type:
@@ -224,6 +263,7 @@ def _build_active_tx_filter_stmt(
                 PPATTransaction.ntpn.ilike(pat),
                 PPATTransaction.jenis_nomor_hak.ilike(pat),
                 PPATTransaction.objek_kec.ilike(pat),
+                PPATTransaction.objek_desa_kel.ilike(pat),
                 PPATMaster.nama_notaris.ilike(pat),
                 PPATMaster.nik_notaris.ilike(pat),
             )
@@ -260,6 +300,9 @@ def _query_active_txs(
     ppat_ids: str | None = None,
     jenis_codes: str | None = None,
     objek_kecs: str | None = None,
+    objek_desa_kel: str | None = None,
+    objek_desa_kels: str | None = None,
+    ar_ids: str | None = None,
     anomaly_types: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
@@ -275,6 +318,7 @@ def _query_active_txs(
     stmt = _build_active_tx_filter_stmt(
         base, db, user, year, month, section_param, ppat_id, jenis_code, objek_kec, anomaly_type, search,
         months=months, ppat_ids=ppat_ids, jenis_codes=jenis_codes, objek_kecs=objek_kecs,
+        objek_desa_kel=objek_desa_kel, objek_desa_kels=objek_desa_kels, ar_ids=ar_ids,
         anomaly_types=anomaly_types, date_from=date_from, date_to=date_to,
         min_nilai=min_nilai, max_nilai=max_nilai, tx_ids=tx_ids,
     )
@@ -306,6 +350,9 @@ def dashboard_summary(
     ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
     objek_kec: str | None = Query(None),
+    objek_kecs: str | None = Query(None),
+    objek_desa_kel: str | None = Query(None),
+    objek_desa_kels: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -329,6 +376,9 @@ def dashboard_summary(
         objek_kec,
         months=months,
         ppat_ids=ppat_ids,
+        objek_kecs=objek_kecs,
+        objek_desa_kel=objek_desa_kel,
+        objek_desa_kels=objek_desa_kels,
     )
     (
         total_akta,
@@ -457,6 +507,9 @@ def dashboard_trends(
     ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
     objek_kec: str | None = Query(None),
+    objek_kecs: str | None = Query(None),
+    objek_desa_kel: str | None = Query(None),
+    objek_desa_kels: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -478,6 +531,9 @@ def dashboard_trends(
         jenis_transaksi_code,
         objek_kec,
         ppat_ids=ppat_ids,
+        objek_kecs=objek_kecs,
+        objek_desa_kel=objek_desa_kel,
+        objek_desa_kels=objek_desa_kels,
     ).group_by(PPATTransaction.period_month)
     by_month = {int(row[0]): row for row in db.execute(stmt).all()}
 
@@ -509,6 +565,9 @@ def dashboard_breakdown(
     ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
     objek_kec: str | None = Query(None),
+    objek_kecs: str | None = Query(None),
+    objek_desa_kel: str | None = Query(None),
+    objek_desa_kels: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -535,6 +594,9 @@ def dashboard_breakdown(
             objek_kec,
             months=months,
             ppat_ids=ppat_ids,
+            objek_kecs=objek_kecs,
+            objek_desa_kel=objek_desa_kel,
+            objek_desa_kels=objek_desa_kels,
         ).group_by(*group_cols)
         n = len(select_cols)
         items = []
@@ -603,12 +665,31 @@ def dashboard_breakdown(
     )
     distinct_kec = sorted(k for k in db.scalars(kec_stmt).all() if k)
 
+    kel_stmt = _build_active_tx_filter_stmt(
+        select(PPATTransaction.objek_desa_kel)
+        .join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id)
+        .where(PPATTransaction.objek_desa_kel.is_not(None))
+        .distinct(),
+        db,
+        user,
+        year,
+        month,
+        section_id,
+        ppat_id,
+        jenis_transaksi_code,
+        objek_kec,
+        months=months,
+        objek_kecs=objek_kecs,
+    )
+    distinct_kel = sorted(k for k in db.scalars(kel_stmt).all() if k)
+
     return {
         "byJenis": by_jenis,
         "byKecamatan": by_kec,
         "byPpat": by_ppat,
         "bySection": by_section,
         "distinctKecamatan": distinct_kec,
+        "distinctKelurahan": distinct_kel,
     }
 
 
@@ -756,6 +837,9 @@ def list_transactions(
     jenis_codes: str | None = Query(None),
     objek_kec: str | None = Query(None),
     objek_kecs: str | None = Query(None),
+    objek_desa_kel: str | None = Query(None),
+    objek_desa_kels: str | None = Query(None),
+    ar_ids: str | None = Query(None),
     anomaly_type: str | None = Query(None),
     anomaly_types: str | None = Query(None),
     date_from: str | None = Query(None),
@@ -791,6 +875,9 @@ def list_transactions(
         ppat_ids=ppat_ids,
         jenis_codes=jenis_codes,
         objek_kecs=objek_kecs,
+        objek_desa_kel=objek_desa_kel,
+        objek_desa_kels=objek_desa_kels,
+        ar_ids=ar_ids,
         anomaly_types=anomaly_types,
         date_from=date_from,
         date_to=date_to,
@@ -818,6 +905,9 @@ def list_transactions(
         ppat_ids=ppat_ids,
         jenis_codes=jenis_codes,
         objek_kecs=objek_kecs,
+        objek_desa_kel=objek_desa_kel,
+        objek_desa_kels=objek_desa_kels,
+        ar_ids=ar_ids,
         anomaly_types=anomaly_types,
         date_from=date_from,
         date_to=date_to,
@@ -945,6 +1035,9 @@ def export_transactions(
     jenis_codes: str | None = Query(None),
     objek_kec: str | None = Query(None),
     objek_kecs: str | None = Query(None),
+    objek_desa_kel: str | None = Query(None),
+    objek_desa_kels: str | None = Query(None),
+    ar_ids: str | None = Query(None),
     anomaly_type: str | None = Query(None),
     anomaly_types: str | None = Query(None),
     date_from: str | None = Query(None),
@@ -959,6 +1052,7 @@ def export_transactions(
     rows = _query_active_txs(
         db, user, year, month, section_id, ppat_id, jenis_transaksi_code, objek_kec, anomaly_type, search,
         months=months, ppat_ids=ppat_ids, jenis_codes=jenis_codes, objek_kecs=objek_kecs,
+        objek_desa_kel=objek_desa_kel, objek_desa_kels=objek_desa_kels, ar_ids=ar_ids,
         anomaly_types=anomaly_types, date_from=date_from, date_to=date_to,
         min_nilai=min_nilai, max_nilai=max_nilai, tx_ids=tx_ids,
     )

@@ -126,19 +126,14 @@
 		}
 	}
 
-	function downloadTemplateCsv() {
-		const csv = [
-			'nip,nama,section_code,username,is_active',
-			'199104122015021001,"Budi Hartono, S.E.",PENGAWASAN_1,pengawasan1,true',
-			'199308192016122003,"Sari Puspita, A.Md.Pjk.",PENGAWASAN_2,,true'
-		].join('\n');
-		const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = 'Template_Master_AR.csv';
-		a.click();
-		URL.revokeObjectURL(url);
+	async function downloadTemplateXlsx() {
+		errorMsg = '';
+		try {
+			const fname = await appService.downloadAdminTemplate('ar');
+			noticeMsg = `Contoh file diunduh: ${fname}`;
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengunduh contoh file Excel.';
+		}
 	}
 </script>
 
@@ -154,12 +149,12 @@
 		</p>
 	</div>
 	<div class="title-actions">
-		<button type="button" class="btn" onclick={downloadTemplateCsv}>
-			Template CSV
+		<button type="button" class="btn" onclick={downloadTemplateXlsx}>
+			Contoh Excel (.xlsx)
 		</button>
 		<label class="btn" style="cursor: pointer;">
-			Impor CSV / Excel
-			<input type="file" accept=".csv,.xlsx,.xlsm" style="display: none;" onchange={handleImport} />
+			Impor Excel / CSV
+			<input type="file" accept=".xlsx,.xlsm,.csv" style="display: none;" onchange={handleImport} />
 		</label>
 		<button type="button" class="btn btn-primary" onclick={openCreate}>+ Tambah AR</button>
 	</div>

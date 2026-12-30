@@ -760,6 +760,11 @@ class AppService {
 				? [filter.jenis_transaksi_code]
 				: [];
 		const effKecs = filter.objek_kecs?.length ? filter.objek_kecs : filter.objek_kec ? [filter.objek_kec] : [];
+		const effKels = filter.objek_desa_kels?.length
+			? filter.objek_desa_kels
+			: filter.objek_desa_kel
+				? [filter.objek_desa_kel]
+				: [];
 		const effAnoms = filter.anomaly_types?.length
 			? filter.anomaly_types
 			: filter.anomaly_type
@@ -776,6 +781,7 @@ class AppService {
 			if (effPpats.length && !effPpats.includes(t.ppat_id)) return false;
 			if (effJenis.length && !effJenis.includes(t.jenis_transaksi_code)) return false;
 			if (effKecs.length && (!t.objek_kec || !effKecs.includes(t.objek_kec))) return false;
+			if (effKels.length && (!t.objek_desa_kel || !effKels.includes(t.objek_desa_kel))) return false;
 
 			if (effAnoms.length) {
 				const matched = effAnoms.some((a) => {
@@ -921,6 +927,7 @@ class AppService {
 		byPpat: BreakdownItem[];
 		bySection: BreakdownItem[];
 		distinctKecamatan: string[];
+		distinctKelurahan: string[];
 	} {
 		const rows = this.filterActiveTransactions(filter);
 		const totalNilaiAll = rows.reduce((a, r) => a + r.nilai_pengalihan, 0) || 1;
@@ -958,9 +965,17 @@ class AppService {
 			return list;
 		};
 
-		const allScopedForKec = this.filterActiveTransactions({ ...filter, objek_kec: null });
+		const allScopedForKec = this.filterActiveTransactions({ ...filter, objek_kec: null, objek_kecs: undefined });
 		const distinctKecamatan = Array.from(
 			new Set(allScopedForKec.map((r) => r.objek_kec).filter((k): k is string => Boolean(k)))
+		).sort();
+		const allScopedForKel = this.filterActiveTransactions({
+			...filter,
+			objek_desa_kel: null,
+			objek_desa_kels: undefined
+		});
+		const distinctKelurahan = Array.from(
+			new Set(allScopedForKel.map((r) => r.objek_desa_kel).filter((k): k is string => Boolean(k)))
 		).sort();
 
 		return {
@@ -981,7 +996,8 @@ class AppService {
 				(r) => String(r.section_id ?? 'UNASSIGNED'),
 				(r) => r.section_name ?? 'Belum Di-assign'
 			),
-			distinctKecamatan
+			distinctKecamatan,
+			distinctKelurahan
 		};
 	}
 
@@ -1045,10 +1061,13 @@ class AppService {
 		if (filter.section_ids?.length) params.set('section_id', filter.section_ids.join(','));
 		if (filter.ppat_ids?.length) params.set('ppat_ids', filter.ppat_ids.join(','));
 		else if (filter.ppat_id) params.set('ppat_id', String(filter.ppat_id));
+		if (filter.ar_ids?.length) params.set('ar_ids', filter.ar_ids.join(','));
 		if (filter.jenis_codes?.length) params.set('jenis_codes', filter.jenis_codes.join(','));
 		else if (filter.jenis_transaksi_code) params.set('jenis_transaksi_code', filter.jenis_transaksi_code);
 		if (filter.objek_kecs?.length) params.set('objek_kecs', filter.objek_kecs.join(','));
 		else if (filter.objek_kec) params.set('objek_kec', filter.objek_kec);
+		if (filter.objek_desa_kels?.length) params.set('objek_desa_kels', filter.objek_desa_kels.join(','));
+		else if (filter.objek_desa_kel) params.set('objek_desa_kel', filter.objek_desa_kel);
 		if (filter.anomaly_types?.length) params.set('anomaly_types', filter.anomaly_types.join(','));
 		else if (filter.anomaly_type) params.set('anomaly_type', filter.anomaly_type);
 		if (filter.date_from) params.set('date_from', filter.date_from);
@@ -1205,7 +1224,7 @@ class AppService {
 		await this.hydrateFromBackend();
 	}
 
-	async fetchWpList(opts: { search?: string; section_id?: string; page?: number; page_size?: number } = {}): Promise<{ items: WPRecord[]; total: number; page: number; page_size: number }> {
+	async fetchWpList(opts: { search?: string; section_id?: string; ar_id?: string; page?: number; page_size?: number } = {}): Promise<{ items: WPRecord[]; total: number; page: number; page_size: number }> {
 		if (!this.isLiveApi) return { items: [], total: 0, page: 1, page_size: 50 };
 		this.requireAuth(['PENGAWASAN', 'PKD']);
 		const params = new URLSearchParams({
@@ -1214,6 +1233,7 @@ class AppService {
 		});
 		if (opts.search?.trim()) params.set('search', opts.search.trim());
 		if (opts.section_id) params.set('section_id', opts.section_id);
+		if (opts.ar_id) params.set('ar_id', opts.ar_id);
 		return this.apiJson(`/admin/wp?${params.toString()}`);
 	}
 
@@ -1283,6 +1303,7 @@ class AppService {
 		byPpat: BreakdownItem[];
 		bySection: BreakdownItem[];
 		distinctKecamatan: string[];
+		distinctKelurahan: string[];
 	}> {
 		if (!this.isLiveApi) return this.getBreakdowns(filter);
 		this.requireAuth(['PENGAWASAN', 'PKD']);
@@ -1293,6 +1314,7 @@ class AppService {
 			byPpat: BreakdownItem[];
 			bySection: BreakdownItem[];
 			distinctKecamatan?: string[];
+			distinctKelurahan?: string[];
 		}>(`/dashboard/breakdown?${params.toString()}`);
 		return {
 			...res,
@@ -1301,7 +1323,8 @@ class AppService {
 				res.byKecamatan
 					.map((k) => k.label)
 					.filter((k) => k !== 'Tidak disebutkan')
-					.sort()
+					.sort(),
+			distinctKelurahan: res.distinctKelurahan ?? []
 		};
 	}
 
@@ -1432,6 +1455,13 @@ class AppService {
 			}
 			return true;
 		});
+	}
+
+	async downloadAdminTemplate(kind: 'ar' | 'wp'): Promise<string> {
+		this.requireAuth(['PKD']);
+		const fallback = kind === 'ar' ? 'Contoh_Import_Master_AR.xlsx' : 'Contoh_Import_Master_WP.xlsx';
+		const { filename } = await this.downloadViaFetch(`/admin/${kind}/template`, fallback);
+		return filename;
 	}
 
 	async downloadRawSoftCopy(batchId: number): Promise<string> {

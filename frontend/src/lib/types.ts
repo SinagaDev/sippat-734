@@ -313,10 +313,13 @@ export interface DashboardFilter {
 	section_ids?: SectionKey[];
 	ppat_id?: number | null;
 	ppat_ids?: number[];
+	ar_ids?: number[];
 	jenis_transaksi_code?: JenisTransaksiCode | null;
 	jenis_codes?: JenisTransaksiCode[];
 	objek_kec?: string | null;
 	objek_kecs?: string[];
+	objek_desa_kel?: string | null;
+	objek_desa_kels?: string[];
 	anomaly_type?: AnomalyFilterType | null;
 	anomaly_types?: AnomalyFilterType[];
 	date_from?: string | null;

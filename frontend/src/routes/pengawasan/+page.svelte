@@ -5,6 +5,7 @@
 	import { appService } from '$lib/api/store.svelte';
 	import ComplianceMatrix from '$lib/components/ComplianceMatrix.svelte';
 	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
+	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import EChart from '$lib/components/EChart.svelte';
 	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
@@ -33,18 +34,19 @@
 	let selectedMonths = $state<number[]>([]);
 	let selectedPpatId = $state<number | null>(null);
 	let selectedJenis = $state<JenisTransaksiCode | null>(null);
-	let selectedKec = $state<string | null>(null);
+	let selectedKecs = $state<string[]>([]);
+	let selectedKels = $state<string[]>([]);
 	let trendMetric = $state<'nilai' | 'setoran' | 'akta'>('nilai');
 	let exportBanner = $state('');
 
 	function capture() {
-		return { selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKec, trendMetric };
+		return { selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKecs, selectedKels, trendMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKec, trendMetric } = value);
+			({ selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKecs, selectedKels, trendMetric } = value);
 		}
 	};
 
@@ -55,7 +57,8 @@
 		months: selectedMonths.length ? selectedMonths : undefined,
 		ppat_id: selectedPpatId,
 		jenis_transaksi_code: selectedJenis,
-		objek_kec: selectedKec
+		objek_kecs: selectedKecs.length ? selectedKecs : undefined,
+		objek_desa_kels: selectedKels.length ? selectedKels : undefined
 	});
 
 	const scopedPpats = $derived(appService.currentUser ? appService.getScopedPpats() : []);
@@ -76,6 +79,7 @@
 		byPpat: BreakdownItem[];
 		bySection: BreakdownItem[];
 		distinctKecamatan: string[];
+		distinctKelurahan: string[];
 	} | null>(null);
 	let livePriorityAnomalies = $state<TransactionListResponse | null>(null);
 	let fetchSeq = 0;
@@ -390,20 +394,25 @@
 			{/each}
 		</select>
 
-		<select
-			class="control-select"
-			value={selectedKec ?? ''}
-			onchange={(e) => {
-				const v = (e.currentTarget as HTMLSelectElement).value;
-				selectedKec = v === '' ? null : v;
+		<MultiSelect
+			options={(breakdowns.distinctKecamatan ?? []).map((k) => ({ value: k, label: k }))}
+			selected={selectedKecs}
+			placeholder="Semua kecamatan"
+			searchPlaceholder="Cari kecamatan..."
+			onchange={(vals) => {
+				selectedKecs = vals;
 			}}
-			aria-label="Filter kecamatan lokasi objek"
-		>
-			<option value="">Semua kecamatan objek</option>
-			{#each breakdowns.distinctKecamatan as kec (kec)}
-				<option value={kec}>{kec}</option>
-			{/each}
-		</select>
+		/>
+
+		<MultiSelect
+			options={(breakdowns.distinctKelurahan ?? []).map((k) => ({ value: k, label: k }))}
+			selected={selectedKels}
+			placeholder="Semua kelurahan"
+			searchPlaceholder="Cari kelurahan / desa..."
+			onchange={(vals) => {
+				selectedKels = vals;
+			}}
+		/>
 
 		<select
 			class="control-select"
@@ -420,7 +429,7 @@
 			{/each}
 		</select>
 
-		{#if selectedPpatId || selectedKec || selectedJenis || selectedMonths.length > 0 || selectedYear !== defaultYear}
+		{#if selectedPpatId || selectedKecs.length > 0 || selectedKels.length > 0 || selectedJenis || selectedMonths.length > 0 || selectedYear !== defaultYear}
 			<button
 				type="button"
 				class="btn-link"
@@ -428,7 +437,8 @@
 					selectedYear = defaultYear;
 					selectedMonths = [];
 					selectedPpatId = null;
-					selectedKec = null;
+					selectedKecs = [];
+					selectedKels = [];
 					selectedJenis = null;
 				}}
 			>
@@ -638,7 +648,7 @@
 					height={210}
 					ariaLabel="Perbandingan nilai pengalihan dan total NJOP per kecamatan"
 					onSelect={({ name }) => {
-						selectedKec = selectedKec === name ? null : name;
+						selectedKecs = selectedKecs.length === 1 && selectedKecs[0] === name ? [] : [name];
 					}}
 				/>
 			{/if}

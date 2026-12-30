@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { appService } from '$lib/api/store.svelte';
+	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import { formatInt } from '$lib/format';
-	import type { ARRecord, WPRecord } from '$lib/types';
+	import type { ARRecord, MultiSelectOption, WPRecord } from '$lib/types';
 
 	let items = $state<WPRecord[]>([]);
 	let total = $state(0);
 	let pageNum = $state(1);
 	let pageSize = 50;
 	let search = $state('');
-	let sectionFilter = $state('');
+	let sectionFilter = $state<string[]>([]);
+	let arFilter = $state<string[]>([]);
 	let arList = $state<ARRecord[]>([]);
 	let selectedIds = $state<number[]>([]);
 
@@ -41,6 +43,30 @@
 	const pengawasanSections = $derived(
 		appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN' && s.is_active)
 	);
+	const sectionFilterOptions = $derived<MultiSelectOption<string>[]>([
+		{ value: 'UNASSIGNED', label: 'Belum di-assign' },
+		...pengawasanSections.map((s) => ({ value: String(s.id), label: s.name }))
+	]);
+	const arFilterOptions = $derived.by<MultiSelectOption<string>[]>(() => {
+		const pickedSecIds = sectionFilter
+			.filter((v) => v !== 'UNASSIGNED')
+			.map((v) => Number(v))
+			.filter((n) => Number.isFinite(n));
+		const onlyUnassigned = sectionFilter.length === 1 && sectionFilter[0] === 'UNASSIGNED';
+		const eligible = onlyUnassigned
+			? []
+			: pickedSecIds.length > 0
+				? arList.filter((a) => a.section_id !== null && pickedSecIds.includes(a.section_id))
+				: arList;
+		return [
+			{ value: 'UNASSIGNED', label: 'Belum ada AR' },
+			...eligible.map((a) => ({
+				value: String(a.id),
+				label: a.nama,
+				sublabel: a.section_name ?? (a.nip || undefined)
+			}))
+		];
+	});
 	const modalArOptions = $derived(
 		wSectionId ? arList.filter((a) => a.section_id === wSectionId) : []
 	);
@@ -54,7 +80,8 @@
 		try {
 			const res = await appService.fetchWpList({
 				search,
-				section_id: sectionFilter,
+				section_id: sectionFilter.length ? sectionFilter.join(',') : undefined,
+				ar_id: arFilter.length ? arFilter.join(',') : undefined,
 				page: pageNum,
 				page_size: pageSize
 			});
@@ -148,6 +175,16 @@
 		}
 	}
 
+	async function downloadTemplateXlsx() {
+		errorMsg = '';
+		try {
+			const fname = await appService.downloadAdminTemplate('wp');
+			noticeMsg = `Contoh file diunduh: ${fname}`;
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengunduh contoh file Excel.';
+		}
+	}
+
 	async function handleImport(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -198,9 +235,12 @@
 				Assign {selectedIds.length} WP
 			</button>
 		{/if}
+		<button type="button" class="btn" onclick={downloadTemplateXlsx}>
+			Contoh Excel (.xlsx)
+		</button>
 		<label class="btn" style="cursor: pointer;">
-			Impor CSV / Excel
-			<input type="file" accept=".csv,.xlsx,.xlsm" style="display: none;" onchange={handleImport} />
+			Impor Excel / CSV
+			<input type="file" accept=".xlsx,.xlsm,.csv" style="display: none;" onchange={handleImport} />
 		</label>
 		<button type="button" class="btn btn-primary" onclick={openCreate}>+ Tambah WP</button>
 	</div>
@@ -230,14 +270,46 @@
 			placeholder="Cari NPWP/NIK, nama WP, kabupaten..."
 			bind:value={search}
 		/>
-		<select class="control-select" bind:value={sectionFilter} onchange={() => { pageNum = 1; loadData(); }}>
-			<option value="">Semua Seksi</option>
-			<option value="UNASSIGNED">Belum di-assign</option>
-			{#each pengawasanSections as sec (sec.id)}
-				<option value={String(sec.id)}>{sec.name}</option>
-			{/each}
-		</select>
+		<MultiSelect
+			options={sectionFilterOptions}
+			selected={sectionFilter}
+			placeholder="Semua Seksi"
+			searchPlaceholder="Cari seksi..."
+			onchange={(vals) => {
+				sectionFilter = vals;
+				const allowedAr = new Set(arFilterOptions.map((o) => o.value));
+				arFilter = arFilter.filter((id) => allowedAr.has(id));
+				pageNum = 1;
+				loadData();
+			}}
+		/>
+		<MultiSelect
+			options={arFilterOptions}
+			selected={arFilter}
+			placeholder="Semua AR"
+			searchPlaceholder="Cari nama / seksi AR..."
+			onchange={(vals) => {
+				arFilter = vals;
+				pageNum = 1;
+				loadData();
+			}}
+		/>
 		<button type="submit" class="btn">Cari</button>
+		{#if sectionFilter.length || arFilter.length || search.trim()}
+			<button
+				type="button"
+				class="btn-link"
+				onclick={() => {
+					search = '';
+					sectionFilter = [];
+					arFilter = [];
+					pageNum = 1;
+					loadData();
+				}}
+			>
+				Reset
+			</button>
+		{/if}
 	</form>
 	<span class="scope-spacer"></span>
 	<span class="stamp num">{formatInt(total)} WP terdaftar</span>

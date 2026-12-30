@@ -37,6 +37,8 @@ export function detailUrl(filter: DashboardFilter, view: 'akta' | 'nilai' | 'set
 	else if (filter.jenis_transaksi_code) p.set('jenis', filter.jenis_transaksi_code);
 	if (filter.objek_kecs?.length) p.set('kec', filter.objek_kecs.join(','));
 	else if (filter.objek_kec) p.set('kec', filter.objek_kec);
+	if (filter.objek_desa_kels?.length) p.set('kel', filter.objek_desa_kels.join(','));
+	else if (filter.objek_desa_kel) p.set('kel', filter.objek_desa_kel);
 	if (filter.anomaly_types?.length) p.set('anomaly', filter.anomaly_types.join(','));
 	else if (filter.anomaly_type) p.set('anomaly', filter.anomaly_type);
 	if (filter.date_from) p.set('date_from', filter.date_from);
