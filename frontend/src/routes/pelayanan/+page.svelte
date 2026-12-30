@@ -128,24 +128,6 @@
 		pendingPdfFile = file;
 	}
 
-	async function handleLoadBundledSample() {
-		feedbackError = '';
-		commitSuccessMsg = '';
-		processing = true;
-		try {
-			const resp = await fetch('/samples/Laporan_PPAT_200_Contoh.xlsx');
-			if (!resp.ok) throw new Error('Berkas contoh tidak ditemukan di server statis.');
-			const blob = await resp.blob();
-			const file = new File([blob], 'Laporan_PPAT_200_Contoh.xlsx', {
-				type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-			});
-			await processSelectedFile(file);
-		} catch (err) {
-			processing = false;
-			feedbackError = err instanceof Error ? err.message : 'Gagal memuat sampel Excel.';
-		}
-	}
-
 	function handleFileChange(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -277,9 +259,6 @@
 	</div>
 	<div class="title-actions">
 		{#if stagingBatch}
-			<button type="button" class="btn" onclick={handleLoadBundledSample} disabled={processing}>
-				Muat contoh 200 akta
-			</button>
 			<button
 				type="button"
 				class="btn btn-primary"
@@ -347,9 +326,6 @@
 			<div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px;">
 				<button type="button" class="btn btn-primary" onclick={() => fileInput?.click()} disabled={processing}>
 					Pilih berkas Excel
-				</button>
-				<button type="button" class="btn" onclick={handleLoadBundledSample} disabled={processing}>
-					Muat contoh 200 akta
 				</button>
 			</div>
 		</section>
