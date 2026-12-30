@@ -1104,6 +1104,42 @@ class AppService {
 		return updated;
 	}
 
+	async uploadPdfOnly(payload: {
+		file: File;
+		nama_notaris: string;
+		nik_notaris?: string;
+		period_year: number;
+		period_month: number;
+		manual_jenis_counts?: Record<string, number>;
+	}): Promise<ReportBatch> {
+		this.requireAuth(['PELAYANAN', 'PKD']);
+		const form = new FormData();
+		form.append('file', payload.file);
+		form.append('nama_notaris', payload.nama_notaris);
+		form.append('nik_notaris', payload.nik_notaris ?? '');
+		form.append('period_year', String(payload.period_year));
+		form.append('period_month', String(payload.period_month));
+		form.append('manual_jenis_counts', JSON.stringify(payload.manual_jenis_counts ?? {}));
+		const created = await this.apiJson<ReportBatch>('/uploads/pdf-only', {
+			method: 'POST',
+			body: form
+		});
+		await this.hydrateFromBackend();
+		return created;
+	}
+
+	async uploadBatchExcel(batchId: number, file: File): Promise<ReportBatch> {
+		this.requireAuth(['PKD']);
+		const form = new FormData();
+		form.append('file', file);
+		const updated = await this.apiJson<ReportBatch>(`/uploads/${batchId}/excel`, {
+			method: 'POST',
+			body: form
+		});
+		await this.hydrateFromBackend();
+		return updated;
+	}
+
 	async deleteLetterPdf(batchId: number): Promise<void> {
 		this.requireAuth(['PELAYANAN', 'PKD']);
 		await this.apiJson(`/uploads/${batchId}/letter-pdf`, { method: 'DELETE' });

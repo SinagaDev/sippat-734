@@ -21,6 +21,45 @@
 	let editYear = $state(new Date().getFullYear());
 	let editSaving = $state(false);
 	let deleteTarget = $state<ReportBatch | null>(null);
+	let uploadingBatchId = $state<number | null>(null);
+
+	function hasExcel(b: ReportBatch): boolean {
+		return b.has_excel !== false && Boolean(b.original_filename);
+	}
+
+	async function handleAttachExcel(b: ReportBatch, file: File) {
+		errorMsg = '';
+		feedback = '';
+		uploadingBatchId = b.id;
+		try {
+			const updated = await appService.uploadBatchExcel(b.id, file);
+			feedback = `Excel "${updated.original_filename}" berhasil ditambahkan ke batch #${b.id} (${formatInt(updated.total_rows)} akta dihasilkan).`;
+			setTimeout(() => (feedback = ''), 5000);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengunggah berkas Excel.';
+		} finally {
+			uploadingBatchId = null;
+		}
+	}
+
+	async function handleAttachPdf(b: ReportBatch, file: File) {
+		errorMsg = '';
+		feedback = '';
+		if (!file.name.toLowerCase().endsWith('.pdf')) {
+			errorMsg = 'Lampiran scan surat wajib berformat PDF (.pdf).';
+			return;
+		}
+		uploadingBatchId = b.id;
+		try {
+			const updated = await appService.uploadLetterPdf(b.id, file);
+			feedback = `PDF surat "${updated.letter_pdf_filename}" berhasil ditambahkan ke batch #${b.id}.`;
+			setTimeout(() => (feedback = ''), 4500);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengunggah berkas PDF.';
+		} finally {
+			uploadingBatchId = null;
+		}
+	}
 
 	const periodText = $derived.by(() => {
 		if (!exportMonths.length || exportMonths.length === 12) return `YTD ${exportYear}`;
@@ -233,19 +272,32 @@
 								<span>{monthLabel(b.period_month)} {b.period_year}</span>
 							</td>
 							<td>
-								<span style="display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{b.original_filename} ({formatBytes(b.file_size_bytes)})">
-									{b.original_filename} ({formatBytes(b.file_size_bytes)})
-								</span>
+								{#if hasExcel(b)}
+									<span style="display: block; max-width: 175px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{b.original_filename} ({formatBytes(b.file_size_bytes)})">
+										{b.original_filename} ({formatBytes(b.file_size_bytes)})
+									</span>
+								{:else}
+									<span class="pill warn">PDF saja · belum ada Excel</span>
+									{#if b.manual_jenis_counts && Object.keys(b.manual_jenis_counts).length > 0}
+										<span class="cell-sub">
+											{Object.entries(b.manual_jenis_counts)
+												.map(([k, v]) => `${k}: ${v}`)
+												.join(' · ')}
+										</span>
+									{/if}
+								{/if}
 								<span class="cell-sub" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-									<button
-										type="button"
-										class="btn-link mono-id"
-										style="font-size: 12px; color: var(--muted);"
-										onclick={() => copyHash(b.file_sha256)}
-										title="Klik untuk salin SHA-256 penuh"
-									>
-										SHA: {b.file_sha256.slice(0, 10)}…
-									</button>
+									{#if b.file_sha256}
+										<button
+											type="button"
+											class="btn-link mono-id"
+											style="font-size: 12px; color: var(--muted);"
+											onclick={() => copyHash(b.file_sha256)}
+											title="Klik untuk salin SHA-256 penuh"
+										>
+											SHA: {b.file_sha256.slice(0, 10)}…
+										</button>
+									{/if}
 									{#if b.letter_pdf_filename && appService.isLiveApi}
 										<a
 											href={appService.letterPdfUrl(b.id)}
@@ -261,27 +313,51 @@
 								</span>
 							</td>
 							<td class="num-col">{formatInt(b.total_rows)}</td>
-							<td class="num-col">{formatIDR(b.total_nilai_pengalihan)}</td>
+							<td class="num-col">{hasExcel(b) ? formatIDR(b.total_nilai_pengalihan) : '—'}</td>
 							<td>
-								<span class="pill pos">Tersimpan</span>
+								<span class={hasExcel(b) ? 'pill pos' : 'pill warn'}>
+									{hasExcel(b) ? 'Tersimpan' : 'PDF saja'}
+								</span>
 							</td>
 							<td style="text-align: right; white-space: nowrap;">
-								<div style="display: inline-flex; gap: 6px; align-items: center;">
-									<button
-										type="button"
-										class="btn"
-										style="width: 36px; height: 32px; padding: 0; justify-content: center; background: #ecfdf3; border-color: #b7ebd0; color: #15803d;"
-										onclick={() => handleRawDownload(b)}
-										title="Unduh Excel asli ({b.original_filename})"
-										aria-label="Unduh Excel asli {b.original_filename}"
-									>
-										<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-											<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="#ecfdf3" stroke="#15803d" stroke-width="1.6" stroke-linejoin="round" />
-											<path d="M14 2v6h6" fill="none" stroke="#15803d" stroke-width="1.6" stroke-linejoin="round" />
-											<rect x="5" y="13" width="14" height="6.5" rx="1.2" fill="#15803d" />
-											<text x="12" y="18.2" text-anchor="middle" fill="#ffffff" font-size="5.6" font-weight="700" font-family="sans-serif">XLS</text>
-										</svg>
-									</button>
+								<div style="display: inline-flex; gap: 4px; align-items: center;">
+									{#if hasExcel(b)}
+										<button
+											type="button"
+											class="btn"
+											style="width: 36px; height: 32px; padding: 0; justify-content: center; background: #ecfdf3; border-color: #b7ebd0; color: #15803d;"
+											onclick={() => handleRawDownload(b)}
+											title="Unduh Excel asli ({b.original_filename})"
+											aria-label="Unduh Excel asli {b.original_filename}"
+										>
+											<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+												<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="#ecfdf3" stroke="#15803d" stroke-width="1.6" stroke-linejoin="round" />
+												<path d="M14 2v6h6" fill="none" stroke="#15803d" stroke-width="1.6" stroke-linejoin="round" />
+												<rect x="5" y="13" width="14" height="6.5" rx="1.2" fill="#15803d" />
+												<text x="12" y="18.2" text-anchor="middle" fill="#ffffff" font-size="5.6" font-weight="700" font-family="sans-serif">XLS</text>
+											</svg>
+										</button>
+									{:else if appService.isLiveApi}
+										<label
+											class="btn"
+											style="height: 32px; padding: 0 8px; font-size: 11px; font-weight: 600; cursor: pointer; background: #f0fdf4; border-style: dashed; border-color: #16a34a; color: #15803d;"
+											title="Unggah Excel untuk menghasilkan transaksi laporan ini"
+										>
+											{uploadingBatchId === b.id ? 'Proses…' : '+ XLS'}
+											<input
+												type="file"
+												accept=".xlsx,.xlsm"
+												style="display: none;"
+												disabled={uploadingBatchId === b.id}
+												onchange={(e) => {
+													const input = e.currentTarget as HTMLInputElement;
+													const f = input.files?.[0];
+													if (f) handleAttachExcel(b, f);
+													input.value = '';
+												}}
+											/>
+										</label>
+									{/if}
 									{#if appService.isLiveApi}
 										{#if b.letter_pdf_filename}
 											<a
@@ -300,6 +376,26 @@
 													<text x="12" y="18.2" text-anchor="middle" fill="#ffffff" font-size="5.6" font-weight="700" font-family="sans-serif">PDF</text>
 												</svg>
 											</a>
+										{:else}
+											<label
+												class="btn"
+												style="height: 32px; padding: 0 8px; font-size: 11px; font-weight: 600; cursor: pointer; background: #fef2f2; border-style: dashed; border-color: #dc2626; color: #b91c1c;"
+												title="Unggah PDF scan surat untuk arsip ini"
+											>
+												{uploadingBatchId === b.id ? 'Proses…' : '+ PDF'}
+												<input
+													type="file"
+													accept="application/pdf,.pdf"
+													style="display: none;"
+													disabled={uploadingBatchId === b.id}
+													onchange={(e) => {
+														const input = e.currentTarget as HTMLInputElement;
+														const f = input.files?.[0];
+														if (f) handleAttachPdf(b, f);
+														input.value = '';
+													}}
+												/>
+											</label>
 										{/if}
 										<button type="button" class="btn" style="height: 32px; padding: 0 10px; font-size: 12px;" onclick={() => openEditBatch(b)}>
 											Edit

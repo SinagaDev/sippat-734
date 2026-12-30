@@ -2,7 +2,7 @@ export type UserRole = 'PELAYANAN' | 'PENGAWASAN' | 'PKD';
 export type SectionType = 'PELAYANAN' | 'PENGAWASAN' | 'PKD';
 export type PPATStatus = 'UNASSIGNED' | 'ASSIGNED' | 'INACTIVE';
 export type BatchStatus = 'STAGING' | 'COMMITTED' | 'CANCELLED' | 'FAILED';
-export type MappingMode = 'EXACT_TEMPLATE' | 'FUZZY_AUTO' | 'MANUAL_REMAP';
+export type MappingMode = 'EXACT_TEMPLATE' | 'FUZZY_AUTO' | 'MANUAL_REMAP' | 'PDF_ONLY';
 export type ColumnMatchMode = 'EXACT' | 'FUZZY' | 'MANUAL' | 'UNMAPPED';
 
 export type CanonicalFieldKey =
@@ -177,11 +177,13 @@ export interface ReportBatch {
 	replaces_batch_id: number | null;
 	duplicate_sha256_batch_id: number | null;
 	original_filename: string;
+	has_excel?: boolean;
 	file_size_bytes: number;
 	file_sha256: string;
 	letter_pdf_filename?: string | null;
 	letter_pdf_size_bytes?: number | null;
 	letter_pdf_sha256?: string | null;
+	manual_jenis_counts?: Record<string, number>;
 	status: BatchStatus;
 	mapping_mode: MappingMode;
 	sheet_name: string;

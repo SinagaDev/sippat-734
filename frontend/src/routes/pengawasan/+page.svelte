@@ -722,7 +722,7 @@
 					<thead>
 						<tr>
 							<th>No. Akta & Tanggal</th>
-							<th>PPAT Pelapor</th>
+							<th>Penjual &amp; Pembeli</th>
 							<th>Jenis & Objek</th>
 							<th class="num-col">Total NJOP</th>
 							<th class="num-col">Nilai Pengalihan</th>
@@ -738,8 +738,14 @@
 									<span class="cell-sub num">{formatDateID(row.tgl_akta)}</span>
 								</td>
 								<td>
-									<span>{row.ppat_nama}</span>
-									<span class="cell-sub mono-id">{row.ppat_nik}</span>
+									<span>{row.penjual_nama}</span>
+									{#if row.penjual_npwp_nik}
+										<span class="cell-sub mono-id" style="font-size: 11px;">{row.penjual_npwp_nik}</span>
+									{/if}
+									<span class="cell-sub">→ {row.pembeli_nama}</span>
+									{#if row.pembeli_npwp_nik}
+										<span class="cell-sub mono-id" style="font-size: 11px;">{row.pembeli_npwp_nik}</span>
+									{/if}
 								</td>
 								<td>
 									<span>{row.jenis_transaksi} · {row.objek_kec ?? '-'}</span>

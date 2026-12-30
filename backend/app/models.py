@@ -211,6 +211,7 @@ class ReportBatch(Base):
     letter_pdf_stored_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     letter_pdf_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     letter_pdf_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    manual_jenis_counts_json: Mapped[dict | None] = mapped_column(JSONText, nullable=True)
 
     status: Mapped[str] = mapped_column(String(20), default="STAGING", nullable=False)  # STAGING | COMMITTED | CANCELLED | FAILED
     mapping_mode: Mapped[str] = mapped_column(String(24), default="EXACT_TEMPLATE", nullable=False)

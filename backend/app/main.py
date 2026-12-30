@@ -33,6 +33,7 @@ def _ensure_schema_columns() -> None:
         ("report_batches", "letter_pdf_stored_path", "VARCHAR(500) NULL"),
         ("report_batches", "letter_pdf_size_bytes", "BIGINT NULL"),
         ("report_batches", "letter_pdf_sha256", "VARCHAR(64) NULL"),
+        ("report_batches", "manual_jenis_counts_json", "TEXT NULL"),
         ("ppat_transactions", "jenis_nomor_hak", "VARCHAR(160) NULL"),
     ]
     tables = set(inspector.get_table_names())
@@ -79,7 +80,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SIPPAT 734 API — KPP Pratama Batulicin",
-    version="1.2.9",
+    version="1.2.10",
     docs_url="/docs" if settings.APP_ENV != "production" else None,
     redoc_url=None,
     lifespan=lifespan,

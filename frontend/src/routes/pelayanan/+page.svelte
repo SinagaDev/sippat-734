@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { appService } from '$lib/api/store.svelte';
+	import { JENIS_TRANSAKSI_LABELS } from '$lib/excel-engine';
 	import {
 		formatBytes,
 		formatDateID,
@@ -37,6 +38,91 @@
 	const currentYear = new Date().getFullYear();
 	let editMonth = $state(new Date().getMonth() + 1);
 	let editYear = $state(currentYear);
+
+	// PDF-only report fields (when uploading PDF without Excel)
+	let pdfNik = $state('');
+	let pdfNama = $state('');
+	let pdfNikHint = $state('');
+	let pdfNikSeq = 0;
+	let pdfMonth = $state(new Date().getMonth() + 1);
+	let pdfYear = $state(currentYear);
+	let pdfCounts = $state<Record<string, number>>({
+		APHT: 0,
+		PENJUALAN: 0,
+		HIBAH: 0,
+		WARIS: 0
+	});
+	const PDF_MANUAL_CODES = Object.keys(JENIS_TRANSAKSI_LABELS);
+	const pdfTotalManual = $derived(
+		Object.values(pdfCounts).reduce((sum, n) => sum + (Number(n) > 0 ? Math.floor(Number(n)) : 0), 0)
+	);
+	let showAllPdfTypes = $state(false);
+	const visiblePdfCodes = $derived(
+		showAllPdfTypes ? PDF_MANUAL_CODES : ['APHT', 'PENJUALAN', 'HIBAH', 'WARIS']
+	);
+
+	async function runPdfNikLookup(rawNik: string) {
+		if (!appService.isLiveApi) return;
+		const digits = rawNik.replace(/\D/g, '');
+		if (digits.length < 15) {
+			pdfNikHint = '';
+			return;
+		}
+		const seq = ++pdfNikSeq;
+		try {
+			const res = await appService.lookupNikName(digits);
+			if (seq !== pdfNikSeq) return;
+			if (res.found && res.nama) {
+				pdfNama = res.nama;
+				pdfNikHint =
+					res.source === 'PPAT'
+						? `Terdaftar di Master PPAT${res.section_name ? ` (${res.section_name})` : ''}`
+						: `Ditemukan di Master File WP${res.section_name ? ` (${res.section_name})` : ''}`;
+			} else {
+				pdfNikHint = '';
+			}
+		} catch {
+			if (seq === pdfNikSeq) pdfNikHint = '';
+		}
+	}
+
+	async function handleCommitPdfOnly(e: SubmitEvent) {
+		e.preventDefault();
+		if (!pendingPdfFile || processing) return;
+		feedbackError = '';
+		commitSuccessMsg = '';
+		if (!pdfNama.trim()) {
+			feedbackError = 'Nama PPAT / Notaris wajib diisi.';
+			return;
+		}
+		const cleanedCounts: Record<string, number> = {};
+		for (const [k, v] of Object.entries(pdfCounts)) {
+			const n = Math.floor(Number(v));
+			if (n > 0) cleanedCounts[k] = n;
+		}
+		processing = true;
+		try {
+			const saved = await appService.uploadPdfOnly({
+				file: pendingPdfFile,
+				nama_notaris: pdfNama.trim(),
+				nik_notaris: pdfNik.trim(),
+				period_year: Number(pdfYear),
+				period_month: Number(pdfMonth),
+				manual_jenis_counts: cleanedCounts
+			});
+			commitSuccessMsg = `Scan surat PDF "${saved.letter_pdf_filename}" untuk ${saved.nama_notaris} (${monthLabel(saved.period_month)} ${saved.period_year}, ${formatInt(saved.total_rows)} akta) berhasil disimpan.`;
+			pendingPdfFile = null;
+			pdfNik = '';
+			pdfNama = '';
+			pdfNikHint = '';
+			pdfCounts = { APHT: 0, PENJUALAN: 0, HIBAH: 0, WARIS: 0 };
+			showAllPdfTypes = false;
+		} catch (err) {
+			feedbackError = err instanceof Error ? err.message : 'Gagal menyimpan laporan PDF.';
+		} finally {
+			processing = false;
+		}
+	}
 
 	async function runNikLookup(rawNik: string, overwriteName = true) {
 		if (!appService.isLiveApi) return;
@@ -388,6 +474,106 @@
 			</div>
 		</section>
 	</div>
+
+	{#if pendingPdfFile && appService.isLiveApi}
+		<section class="panel" style="margin-bottom: var(--gap);">
+			<div class="panel-header">
+				<div>
+					<h2>Simpan laporan PDF saja (tanpa Excel)</h2>
+					<div class="panel-meta">
+						Atau unggah berkas Excel di kotak kiri agar PDF otomatis menempel pada laporan Excel.
+					</div>
+				</div>
+				<span class="pill pos">{pendingPdfFile.name}</span>
+			</div>
+
+			<form onsubmit={handleCommitPdfOnly} style="display: grid; gap: 14px;">
+				<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+					<div class="form-field">
+						<label for="pdf-nik">NIK PPAT (opsional)</label>
+						<input
+							id="pdf-nik"
+							class="form-input mono-id"
+							type="text"
+							maxlength="20"
+							placeholder="16 digit — nama otomatis muncul"
+							bind:value={pdfNik}
+							oninput={(e) => runPdfNikLookup((e.currentTarget as HTMLInputElement).value)}
+						/>
+						{#if pdfNikHint}
+							<span style="font-size: 11px; color: var(--positive);">{pdfNikHint}</span>
+						{/if}
+					</div>
+					<div class="form-field">
+						<label for="pdf-nama">Nama PPAT / Notaris *</label>
+						<input
+							id="pdf-nama"
+							class="form-input"
+							type="text"
+							required
+							placeholder="Wajib diisi"
+							bind:value={pdfNama}
+						/>
+					</div>
+					<div class="form-field">
+						<label for="pdf-month">Bulan laporan *</label>
+						<select id="pdf-month" class="control-select" style="width: 100%; height: 40px;" bind:value={pdfMonth}>
+							{#each MONTH_NAMES_ID as mName, idx (mName)}
+								<option value={idx + 1}>{mName}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="form-field">
+						<label for="pdf-year">Tahun laporan *</label>
+						<input
+							id="pdf-year"
+							class="form-input num"
+							type="number"
+							min="2000"
+							max="2100"
+							required
+							bind:value={pdfYear}
+						/>
+					</div>
+				</div>
+
+				<div style="padding-top: 8px; border-top: 1px solid var(--rule);">
+					<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;">
+						<span style="font-size: 13px; font-weight: 600;">
+							Jumlah akta per jenis transaksi (opsional) · Total: <span class="num">{formatInt(pdfTotalManual)}</span> akta
+						</span>
+						<button type="button" class="btn-link" onclick={() => (showAllPdfTypes = !showAllPdfTypes)}>
+							{showAllPdfTypes ? 'Tampilkan ringkas' : 'Tampilkan semua jenis'}
+						</button>
+					</div>
+					<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+						{#each visiblePdfCodes as code (code)}
+							<div class="form-field">
+								<label for="pdf-cnt-{code}">{JENIS_TRANSAKSI_LABELS[code as keyof typeof JENIS_TRANSAKSI_LABELS]}</label>
+								<input
+									id="pdf-cnt-{code}"
+									class="form-input num"
+									type="number"
+									min="0"
+									step="1"
+									bind:value={pdfCounts[code]}
+								/>
+							</div>
+						{/each}
+					</div>
+				</div>
+
+				<div style="display: flex; justify-content: flex-end; gap: 8px;">
+					<button type="button" class="btn" onclick={() => (pendingPdfFile = null)} disabled={processing}>
+						Batal
+					</button>
+					<button type="submit" class="btn btn-primary" disabled={processing}>
+						{processing ? 'Menyimpan…' : 'Simpan laporan PDF'}
+					</button>
+				</div>
+			</form>
+		</section>
+	{/if}
 {:else}
 	<!-- STAGING PREVIEW & MAPPING WORKBENCH -->
 	{#if stagingBatch.replaces_batch_id}
@@ -793,17 +979,23 @@
 							<td class="num">{formatDateTimeID(b.uploaded_at)}</td>
 							<td>
 								<span style="font-weight: 500;">{b.nama_notaris}</span>
-								<span class="cell-sub mono-id">NIK {b.nik_notaris}</span>
+								<span class="cell-sub mono-id">{b.nik_notaris ? `NIK ${b.nik_notaris}` : 'Tanpa NIK'}</span>
 							</td>
 							<td>{monthLabel(b.period_month)} {b.period_year}</td>
 							<td class="num-col">{formatInt(b.total_rows)}</td>
 							<td class="num-col">{formatIDR(b.total_nilai_pengalihan)}</td>
 							<td>
-								<span style="display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={b.original_filename}>
-									{b.original_filename}
-								</span>
+								{#if b.original_filename}
+									<span style="display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={b.original_filename}>
+										{b.original_filename}
+									</span>
+								{:else}
+									<span class="pill warn">PDF saja (belum ada Excel)</span>
+								{/if}
 								<span class="cell-sub" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-									<span class="mono-id">{b.file_sha256.slice(0, 12)}…</span>
+									{#if b.file_sha256}
+										<span class="mono-id">{b.file_sha256.slice(0, 12)}…</span>
+									{/if}
 									{#if appService.isLiveApi}
 										{#if b.letter_pdf_filename}
 											<a href={appService.letterPdfUrl(b.id)} target="_blank" rel="noopener" class="pill pos" style="text-decoration: none;">

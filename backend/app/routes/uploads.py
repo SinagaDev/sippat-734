@@ -1,9 +1,10 @@
 from datetime import timedelta
+import json
 from pathlib import Path
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from openpyxl.utils import get_column_letter
 from urllib.parse import quote
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..config import settings
 from ..database import get_db
 from ..excel_engine import (
+    JENIS_TRANSAKSI_LABELS,
     clean_tax_id,
     compute_sha256,
     extract_rows_with_mapping,
@@ -663,6 +665,360 @@ async def upload_letter_pdf(
     db.commit()
     if old_pdf and old_pdf != stored_name:
         (settings.raw_upload_path / old_pdf).unlink(missing_ok=True)
+    full_batch = _get_batch_full(db, batch.id)
+    assert full_batch is not None
+    return serialize_batch(full_batch)
+
+
+@router.post("/uploads/pdf-only")
+async def upload_pdf_only(
+    request: Request,
+    file: UploadFile = File(...),
+    nama_notaris: str = Form(...),
+    period_year: int = Form(...),
+    period_month: int = Form(...),
+    nik_notaris: str = Form(""),
+    manual_jenis_counts: str = Form("{}"),
+    user: User = Depends(require_roles("PELAYANAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    """Create a COMMITTED report batch from a scan surat PDF alone (no Excel rows yet)."""
+    nama_clean = nama_notaris.strip()
+    if not nama_clean:
+        raise HTTPException(status_code=400, detail="Nama PPAT / Notaris wajib diisi.")
+    if period_month < 1 or period_month > 12:
+        raise HTTPException(status_code=400, detail="Bulan laporan tidak valid (1–12).")
+    if period_year < 2000 or period_year > 2100:
+        raise HTTPException(status_code=400, detail="Tahun laporan tidak valid.")
+
+    orig_name = Path(file.filename or "surat_pengantar.pdf").name
+    if Path(orig_name).suffix.lower() != ".pdf":
+        raise HTTPException(status_code=400, detail="Lampiran scan surat wajib berformat PDF (.pdf).")
+
+    pdf_bytes = await _read_upload_limited(file, 20 * 1024 * 1024)
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Berkas bukan dokumen PDF yang valid.")
+
+    try:
+        raw_counts = json.loads(manual_jenis_counts or "{}")
+    except json.JSONDecodeError:
+        raw_counts = {}
+    clean_counts: dict[str, int] = {}
+    if isinstance(raw_counts, dict):
+        for k, v in raw_counts.items():
+            if k not in JENIS_TRANSAKSI_LABELS:
+                continue
+            try:
+                cnt = int(v)
+            except (TypeError, ValueError):
+                continue
+            if cnt > 0:
+                clean_counts[k] = cnt
+    total_manual = sum(clean_counts.values())
+
+    clean_nik = ""
+    if nik_notaris and nik_notaris.strip():
+        clean_nik = clean_tax_id(nik_notaris, pad16=True) or ""
+        if not re.fullmatch(r"\d{16}", clean_nik):
+            raise HTTPException(status_code=400, detail="NIK PPAT bila diisi wajib 16 digit angka.")
+
+    ppat: PPATMaster | None = None
+    is_new_ppat = False
+    if clean_nik:
+        ppat = db.scalar(select(PPATMaster).where(PPATMaster.nik_notaris == clean_nik))
+        if not ppat:
+            is_new_ppat = True
+            ppat = PPATMaster(
+                nik_notaris=clean_nik,
+                nama_notaris=nama_clean,
+                wilayah_kerja="Belum ditentukan (otomatis dari unggahan PDF)",
+                assigned_section_id=None,
+                status="UNASSIGNED",
+                auto_created=True,
+                created_by=user.id,
+            )
+            db.add(ppat)
+            db.flush()
+    else:
+        ppat = db.scalar(
+            select(PPATMaster).where(func.lower(PPATMaster.nama_notaris) == nama_clean.lower())
+        )
+        if ppat:
+            clean_nik = ppat.nik_notaris
+
+    old_raw_paths: list[str] = []
+    old_pdf_paths: list[str] = []
+    if ppat:
+        prior_batches = list(
+            db.scalars(
+                select(ReportBatch).where(
+                    ReportBatch.ppat_id == ppat.id,
+                    ReportBatch.period_year == period_year,
+                    ReportBatch.period_month == period_month,
+                    ReportBatch.status == "COMMITTED",
+                )
+            ).all()
+        )
+        if prior_batches:
+            prior_ids = [b.id for b in prior_batches]
+            old_raw_paths = [b.stored_path for b in prior_batches if b.stored_path]
+            old_pdf_paths = [b.letter_pdf_stored_path for b in prior_batches if b.letter_pdf_stored_path]
+            db.execute(
+                update(ReportBatch)
+                .where(ReportBatch.replaces_batch_id.in_(prior_ids))
+                .values(replaces_batch_id=None)
+            )
+            db.execute(delete(PPATTransaction).where(PPATTransaction.batch_id.in_(prior_ids)))
+            db.execute(delete(ReportBatch).where(ReportBatch.id.in_(prior_ids)))
+            db.flush()
+
+    stored_pdf = f"letter_{uuid.uuid4().hex}.pdf"
+    (settings.raw_upload_path / stored_pdf).write_bytes(pdf_bytes)
+    pdf_sha = compute_sha256(pdf_bytes)
+
+    batch = ReportBatch(
+        ppat_id=ppat.id if ppat else None,
+        period_year=period_year,
+        period_month=period_month,
+        version_no=1,
+        is_active_version=True,
+        original_filename="",
+        stored_path="",
+        file_size_bytes=0,
+        file_sha256="",
+        mime_type="",
+        letter_pdf_filename=orig_name,
+        letter_pdf_stored_path=stored_pdf,
+        letter_pdf_size_bytes=len(pdf_bytes),
+        letter_pdf_sha256=pdf_sha,
+        manual_jenis_counts_json=clean_counts or None,
+        status="COMMITTED",
+        mapping_mode="PDF_ONLY",
+        sheet_name="",
+        data_start_row=0,
+        mapping_snapshot_json=[],
+        available_columns_json=[],
+        issues_json=[],
+        raw_nama_notaris=ppat.nama_notaris if ppat else nama_clean,
+        raw_nik_notaris=clean_nik,
+        is_new_ppat=is_new_ppat,
+        total_rows=total_manual,
+        valid_rows=total_manual,
+        uploaded_by=user.id,
+        committed_at=utcnow(),
+    )
+    db.add(batch)
+    db.flush()
+    record_audit(
+        db,
+        user,
+        "UPLOAD_PDF_ONLY",
+        "REPORT_BATCH",
+        str(batch.id),
+        f'Unggah PDF saja "{orig_name}" — {batch.raw_nama_notaris} ({month_label(period_month)} {period_year}, {total_manual} akta manual)',
+        get_client_ip(request),
+    )
+    db.commit()
+
+    for old_name in [*old_raw_paths, *old_pdf_paths]:
+        _remove_raw_file_if_unreferenced(db, old_name)
+
+    full_batch = _get_batch_full(db, batch.id)
+    assert full_batch is not None
+    return serialize_batch(full_batch)
+
+
+@router.post("/uploads/{batch_id}/excel")
+async def attach_excel_to_batch(
+    batch_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles("PKD")),
+    db: Session = Depends(get_db),
+):
+    """Attach or replace an Excel report on an existing batch and immediately regenerate transactions."""
+    batch = _get_batch_full(db, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch laporan tidak ditemukan.")
+
+    orig_name = Path(file.filename or "laporan.xlsx").name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in ALLOWED_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Format berkas ditolak. Hanya mendukung file Excel .xlsx atau .xlsm.",
+        )
+
+    data = await _read_upload_limited(file, settings.max_upload_bytes)
+    tpl = _get_default_template(db)
+    tpl_fields, tpl_aliases = resolve_template_config(tpl.column_map_json)
+    try:
+        parsed = parse_workbook_bytes(
+            data=data,
+            preferred_sheet=tpl.sheet_name,
+            aliases=tpl_aliases,
+            pph_rate_pct=float(tpl.pph_rate_pct),
+            pph_tolerance_pct=float(tpl.pph_tolerance_pct),
+            ntpn_exempt_codes=list(tpl.ntpn_exempt_codes_json or ["APHT", "WARIS"]),
+            default_data_start_row=int(tpl.data_start_row or 8),
+            fields=tpl_fields,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    sha256 = compute_sha256(data)
+    stored_filename = f"{uuid.uuid4().hex}{ext}"
+    (settings.raw_upload_path / stored_filename).write_bytes(data)
+
+    # Resolve or auto-create PPAT if batch didn't have ppat_id yet
+    ppat = batch.ppat
+    if ppat is None:
+        raw_nik = parsed["raw_nik_notaris"] or batch.raw_nik_notaris
+        clean_nik = clean_tax_id(raw_nik, pad16=True) if raw_nik else ""
+        if clean_nik and re.fullmatch(r"\d{16}", clean_nik):
+            ppat = db.scalar(select(PPATMaster).where(PPATMaster.nik_notaris == clean_nik))
+            if not ppat:
+                ppat = PPATMaster(
+                    nik_notaris=clean_nik,
+                    nama_notaris=parsed["raw_nama_notaris"] or batch.raw_nama_notaris or f"PPAT {clean_nik}",
+                    wilayah_kerja="Belum ditentukan (otomatis dari unggahan Excel)",
+                    assigned_section_id=None,
+                    status="UNASSIGNED",
+                    auto_created=True,
+                    created_by=user.id,
+                )
+                db.add(ppat)
+                db.flush()
+            conflict = db.scalar(
+                select(ReportBatch).where(
+                    ReportBatch.id != batch.id,
+                    ReportBatch.ppat_id == ppat.id,
+                    ReportBatch.period_year == batch.period_year,
+                    ReportBatch.period_month == batch.period_month,
+                    ReportBatch.status == "COMMITTED",
+                    ReportBatch.version_no == batch.version_no,
+                )
+            )
+            if conflict:
+                (settings.raw_upload_path / stored_filename).unlink(missing_ok=True)
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Sudah ada laporan aktif untuk {ppat.nama_notaris} pada {month_label(batch.period_month)} {batch.period_year}.",
+                )
+            batch.ppat_id = ppat.id
+            batch.raw_nik_notaris = ppat.nik_notaris
+            batch.raw_nama_notaris = ppat.nama_notaris
+        else:
+            (settings.raw_upload_path / stored_filename).unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=400,
+                detail="PPAT belum terhubung pada arsip ini dan berkas Excel tidak memuat NIK Notaris 16 digit.",
+            )
+
+    # Recompute period flags against batch's period_year / period_month
+    txs = parsed["transactions"]
+    for row in txs:
+        oop = False
+        tgl = row.get("tgl_akta")
+        if tgl and len(tgl) >= 7:
+            try:
+                oop = (int(tgl[:4]) != batch.period_year) or (int(tgl[5:7]) != batch.period_month)
+            except ValueError:
+                pass
+        row["flag_out_of_period"] = oop
+        row["has_anomaly"] = bool(
+            row["flag_below_njop"] or row["flag_missing_ntpn"] or row["flag_tax_rate_mismatch"] or oop
+        )
+
+    old_raw = batch.stored_path
+    batch.original_filename = orig_name
+    batch.stored_path = stored_filename
+    batch.file_size_bytes = len(data)
+    batch.file_sha256 = sha256
+    batch.mime_type = file.content_type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    batch.mapping_mode = parsed["mapping_mode"]
+    batch.sheet_name = parsed["sheet_name"]
+    batch.data_start_row = parsed["data_start_row"]
+    batch.mapping_snapshot_json = parsed["column_mappings"]
+    batch.available_columns_json = parsed["available_columns"]
+    batch.issues_json = parsed["issues"]
+    batch.manual_jenis_counts_json = None
+    batch.status = "COMMITTED"
+    batch.is_active_version = True
+    batch.committed_at = batch.committed_at or utcnow()
+
+    stats = _summarize_batch_stats(txs, parsed["issues"])
+    for k, v in stats.items():
+        setattr(batch, k, v)
+
+    # Replace child transactions
+    db.execute(delete(PPATTransaction).where(PPATTransaction.batch_id == batch.id))
+    if txs:
+        db.execute(
+            insert(PPATTransaction),
+            [
+                {
+                    "batch_id": batch.id,
+                    "ppat_id": ppat.id,
+                    "period_year": batch.period_year,
+                    "period_month": batch.period_month,
+                    "version_no": 1,
+                    "is_active_version": True,
+                    "row_no": row["row_no"],
+                    "no_akta": row["no_akta"],
+                    "tgl_akta": row["tgl_akta"],
+                    "jenis_transaksi": row["jenis_transaksi"],
+                    "jenis_transaksi_code": row["jenis_transaksi_code"],
+                    "penjual_nama": row["penjual_nama"],
+                    "penjual_npwp_nik": row["penjual_npwp_nik"],
+                    "penjual_alamat": row["penjual_alamat"],
+                    "penjual_desa_kel": row["penjual_desa_kel"],
+                    "penjual_kec": row["penjual_kec"],
+                    "pembeli_nama": row["pembeli_nama"],
+                    "pembeli_npwp_nik": row["pembeli_npwp_nik"],
+                    "pembeli_alamat": row["pembeli_alamat"],
+                    "pembeli_desa_kel": row["pembeli_desa_kel"],
+                    "pembeli_kec": row["pembeli_kec"],
+                    "objek_alamat": row["objek_alamat"],
+                    "jenis_nomor_hak": row.get("jenis_nomor_hak"),
+                    "objek_desa_kel": row["objek_desa_kel"],
+                    "objek_kec": row["objek_kec"],
+                    "luas_tanah_m2": row["luas_tanah_m2"],
+                    "luas_bangunan_m2": row["luas_bangunan_m2"],
+                    "nop": row["nop"],
+                    "njop_tanah": row["njop_tanah"],
+                    "njop_bangunan": row["njop_bangunan"],
+                    "total_njop": row["total_njop"],
+                    "nilai_pengalihan": row["nilai_pengalihan"],
+                    "ntpn": row["ntpn"],
+                    "tgl_penyetoran": row["tgl_penyetoran"],
+                    "jumlah_setoran": row["jumlah_setoran"],
+                    "keterangan": row["keterangan"],
+                    "tax_ratio_pct": row["tax_ratio_pct"],
+                    "flag_below_njop": row["flag_below_njop"],
+                    "flag_missing_ntpn": row["flag_missing_ntpn"],
+                    "flag_tax_rate_mismatch": row["flag_tax_rate_mismatch"],
+                    "flag_out_of_period": row["flag_out_of_period"],
+                    "has_anomaly": row["has_anomaly"],
+                }
+                for row in txs
+            ],
+        )
+
+    record_audit(
+        db,
+        user,
+        "BATCH_EXCEL_UPLOAD",
+        "REPORT_BATCH",
+        str(batch.id),
+        f'Lengkapi/ganti Excel "{orig_name}" pada batch #{batch.id} ({batch.total_rows} akta dihasilkan)',
+        get_client_ip(request),
+    )
+    db.commit()
+
+    if old_raw and old_raw != stored_filename:
+        _remove_raw_file_if_unreferenced(db, old_raw)
+
     full_batch = _get_batch_full(db, batch.id)
     assert full_batch is not None
     return serialize_batch(full_batch)

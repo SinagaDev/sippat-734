@@ -1173,3 +1173,97 @@ def test_v126_all_new_features_end_to_end(client: TestClient):
     del_b = client.delete(f"/api/v1/batches/{committed['id']}")
     assert del_b.status_code == 200
     assert client.get(f"/api/v1/dashboard/summary?year=2026&ppat_ids={new_ppat_id}").json()["total_akta"] == 0
+
+
+def test_pdf_only_attach_excel_and_cross_section_wp_scoping(client: TestClient):
+    import json
+
+    # 1. Pelayanan uploads PDF-only WITHOUT NIK (only Nama PPAT, Bulan, Tahun, manual APHT count)
+    _login(client, "pelayanan")
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"
+    r_pdf = client.post(
+        "/api/v1/uploads/pdf-only",
+        files={"file": ("surat_feb.pdf", pdf_bytes, "application/pdf")},
+        data={
+            "nama_notaris": "Notaris PDF Saja, S.H.",
+            "nik_notaris": "",
+            "period_year": "2026",
+            "period_month": "2",
+            "manual_jenis_counts": json.dumps({"APHT": 7, "PENJUALAN": 3}),
+        },
+    )
+    assert r_pdf.status_code == 200, r_pdf.text
+    b_pdf = r_pdf.json()
+    assert b_pdf["mapping_mode"] == "PDF_ONLY"
+    assert b_pdf["has_excel"] is False
+    assert b_pdf["total_rows"] == 10
+    assert b_pdf["manual_jenis_counts"] == {"APHT": 7, "PENJUALAN": 3}
+
+    # 2. PKD checks raw-download fails cleanly with 404 before Excel is attached
+    _login(client, "pkd")
+    assert client.get(f"/api/v1/batches/{b_pdf['id']}/raw-download").status_code == 404
+
+    # 3. PKD attaches Excel to that PDF-only batch -> generates transactions & preserves PDF
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Format"
+    ws.append(["NAMA NOTARIS", None, "Notaris PDF Saja, S.H."])
+    ws.append(["NIK NOTARIS", None, "6310999900001234"])
+    ws.append(["BULAN LAPORAN", None, "Februari", None, "TAHUN LAPORAN", 2026])
+    ws.append([])
+    ws.append(["NO."] + [""] * 27)
+    ws.append([""] * 28)
+    ws.append([f"({i})" for i in range(5, 33)])
+    row = [None] * 28
+    row[0], row[1], row[2], row[3] = 1, "01/II/2026", "10/02/2026", "Penjualan"
+    row[4], row[5] = "Penjual Lintas", "6310555511112222"
+    row[9], row[10] = "Pembeli Umum", "6310555599998888"
+    row[14] = "SHM No. 00999/Batulicin"
+    row[21], row[23] = 200_000_000, 150_000_000  # below NJOP anomaly
+    ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    r_xls = client.post(
+        f"/api/v1/uploads/{b_pdf['id']}/excel",
+        files={"file": ("rekap_feb.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert r_xls.status_code == 200, r_xls.text
+    b_full = r_xls.json()
+    assert b_full["has_excel"] is True
+    assert b_full["total_rows"] == 1
+    assert b_full["letter_pdf_filename"] == "surat_feb.pdf"
+    assert b_full["manual_jenis_counts"] == {}
+    assert client.get(f"/api/v1/batches/{b_pdf['id']}/raw-download").status_code == 200
+
+    # 4. Cross-section WP scoping: assign PPAT to Seksi II (3), assign Seller WP to Seksi I (2)
+    ppat_id = b_full["ppat_id"]
+    client.post(
+        "/api/v1/admin/ppats/assign",
+        json={"ppat_ids": [ppat_id], "section_id": 3, "reason": "Test lintas seksi"},
+    )
+    r_wp = client.post(
+        "/api/v1/admin/wp",
+        json={
+            "npwp_nik": "6310555511112222",
+            "nama_wp": "Penjual Lintas",
+            "assigned_section_id": 2,
+        },
+    )
+    assert r_wp.status_code in (200, 201), r_wp.text
+
+    # pengawasan1 (Seksi I) MUST see this transaction even though PPAT is in Seksi II!
+    _login(client, "pengawasan1")
+    txs = client.get("/api/v1/transactions?year=2026&search=01/II/2026").json()
+    assert txs["total"] == 1
+    assert txs["items"][0]["penjual_npwp_nik"] == "6310555511112222"
+
+    # pengawasan2 (Seksi II) must NOT see it because neither seller nor buyer is assigned to Seksi II
+    _login(client, "pengawasan2")
+    txs2 = client.get("/api/v1/transactions?year=2026&search=01/II/2026").json()
+    assert txs2["total"] == 0
+
+    # Clean up
+    _login(client, "pkd")
+    client.delete(f"/api/v1/admin/wp/{r_wp.json()['id']}")
+    client.delete(f"/api/v1/batches/{b_pdf['id']}")

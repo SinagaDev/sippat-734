@@ -250,14 +250,28 @@
 		}
 	});
 
+	let livePpatExtra = $state<{ id: number; nama: string }[]>([]);
 	const scopedPpats = $derived(
-		appService.currentUser ? appService.getScopedPpats(isPkd ? filterSection : undefined) : []
+		appService.currentUser
+			? isPkd
+				? appService.getScopedPpats(filterSection)
+				: appService.db.ppats.filter((p) => p.status !== 'INACTIVE')
+			: []
 	);
-	const ppatOptions = $derived<MultiSelectOption<number>[]>(
-		scopedPpats.map((p) => ({ value: p.id, label: p.nama_notaris, sublabel: p.nik_notaris }))
-	);
+	const ppatOptions = $derived.by<MultiSelectOption<number>[]>(() => {
+		const map = new Map<number, MultiSelectOption<number>>();
+		for (const p of scopedPpats) {
+			map.set(p.id, { value: p.id, label: p.nama_notaris, sublabel: p.nik_notaris });
+		}
+		if (!isPkd) {
+			for (const ep of livePpatExtra) {
+				if (!map.has(ep.id)) map.set(ep.id, { value: ep.id, label: ep.nama });
+			}
+		}
+		return Array.from(map.values());
+	});
 
-	// Load distinct kecamatan options
+	// Load distinct kecamatan & WP-scoped PPAT options
 	$effect(() => {
 		if (!appService.currentUser) return;
 		if (!appService.isLiveApi) {
@@ -276,6 +290,9 @@
 			})
 			.then((res) => {
 				kecList = res.distinctKecamatan;
+				livePpatExtra = res.byPpat
+					.map((b) => ({ id: Number(b.key), nama: b.label }))
+					.filter((x) => Number.isFinite(x.id) && x.id > 0);
 			})
 			.catch(() => null);
 	});
@@ -700,7 +717,7 @@
 			{#if isPkd}
 				Transaksi seluruh seksi, termasuk PPAT yang belum ditugaskan.
 			{:else}
-				Transaksi PPAT di bawah naungan {appService.currentUser?.section_name}.
+				Transaksi akta dengan penjual atau pembeli yang di-assign kepada Anda / {appService.currentUser?.section_name} (berdasarkan Master File WP).
 			{/if}
 		</p>
 	</div>
@@ -755,7 +772,7 @@
 	<MultiSelect
 		options={ppatOptions}
 		selected={filterPpats}
-		placeholder="Semua PPAT ({scopedPpats.length})"
+		placeholder="Semua PPAT ({ppatOptions.length})"
 		searchPlaceholder="Cari nama / NIK PPAT..."
 		onchange={(vals) => (filterPpats = vals)}
 	/>

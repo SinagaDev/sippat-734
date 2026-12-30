@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -114,7 +115,13 @@ def _get_pengawasan_wp_set(db: Session, user: User) -> set[str] | None:
     for npwp, npwp16, nik in rows:
         for val in (npwp, npwp16, nik):
             if val and str(val).strip():
-                out.add(str(val).strip())
+                s = str(val).strip()
+                out.add(s)
+                digits = re.sub(r"\D+", "", s)
+                if digits:
+                    out.add(digits)
+                    if len(digits) == 15:
+                        out.add(digits.zfill(16))
     return out
 
 
@@ -664,6 +671,40 @@ def dashboard_compliance(
                     "count": int(cnt),
                 }
             )
+        # Merge manual counts from PDF-only batches (no Excel transaction rows yet)
+        tx_batch_ids = {
+            int(bid)
+            for (bid,) in db.execute(
+                select(PPATTransaction.batch_id)
+                .where(
+                    PPATTransaction.is_active_version.is_(True),
+                    PPATTransaction.period_year == year,
+                    PPATTransaction.ppat_id.in_(ppat_ids_list),
+                )
+                .distinct()
+            ).all()
+        }
+        for b in batches:
+            if b.id in tx_batch_ids or not b.manual_jenis_counts_json or not b.ppat_id:
+                continue
+            bucket = {item["code"]: item for item in jenis_by_ppat.setdefault(int(b.ppat_id), [])}
+            for code, cnt in (b.manual_jenis_counts_json or {}).items():
+                try:
+                    c_int = int(cnt)
+                except (TypeError, ValueError):
+                    continue
+                if c_int <= 0:
+                    continue
+                if code in bucket:
+                    bucket[code]["count"] += c_int
+                else:
+                    entry = {
+                        "code": code,
+                        "label": JENIS_TRANSAKSI_LABELS.get(code, code),
+                        "count": c_int,
+                    }
+                    jenis_by_ppat[int(b.ppat_id)].append(entry)
+                    bucket[code] = entry
         for items in jenis_by_ppat.values():
             items.sort(key=lambda x: x["count"], reverse=True)
 
@@ -1116,6 +1157,8 @@ def download_raw_soft_copy(
     batch = db.get(ReportBatch, batch_id)
     if not batch or batch.status != "COMMITTED":
         raise HTTPException(status_code=404, detail="Arsip batch tidak ditemukan.")
+    if not batch.stored_path:
+        raise HTTPException(status_code=404, detail="Belum ada berkas Excel untuk arsip ini.")
 
     raw_dir = settings.raw_upload_path.resolve()
     file_path = (raw_dir / batch.stored_path).resolve()
