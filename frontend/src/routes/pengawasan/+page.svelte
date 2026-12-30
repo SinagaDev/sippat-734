@@ -429,15 +429,15 @@
 	</div>
 
 	<!-- DIVIDED KPI STRIP -->
-	<div class="kpi-strip">
-		<a class="kpi-cell" href={detailUrl(filter, 'nilai')}>
+	<div class="kpi-strip kpi-strip-colored">
+		<a class="kpi-cell kpi-tone-navy" href={detailUrl(filter, 'nilai')}>
 			<div class="kpi-label">Nilai pengalihan</div>
 			<div class="kpi-value lead num">{formatCompactIDR(summary.total_nilai_pengalihan)}</div>
 			<div class="kpi-sub">
 				<span class={nilaiDelta.tone === 'good' ? 'good' : ''}>{nilaiDelta.text}</span>
 			</div>
 		</a>
-		<a class="kpi-cell" href={detailUrl(filter, 'setoran')}>
+		<a class="kpi-cell kpi-tone-blue" href={detailUrl(filter, 'setoran')}>
 			<div class="kpi-label">Setoran PPh / NTPN</div>
 			<div class="kpi-value num">{formatCompactIDR(summary.total_setoran)}</div>
 			<div class="kpi-sub">
@@ -454,25 +454,22 @@
 			<div class="kpi-value num">{formatInt(summary.total_akta)}</div>
 			<div class="kpi-sub">{aktaDelta.text}</div>
 		</a>
-		<a class="kpi-cell" href={detailUrl(filter, 'kepatuhan')}>
+		<a class="kpi-cell kpi-tone-green" href={detailUrl(filter, 'kepatuhan')}>
 			<div class="kpi-label">Kepatuhan PPAT</div>
 			<div class="kpi-value num">
-				{summary.ppat_reported_scoped}<span style="color: var(--muted); font-size: 18px;">/{summary.ppat_total_scoped}</span>
+				{summary.ppat_reported_scoped}<span class="kpi-denom" style="font-size: 18px;">/{summary.ppat_total_scoped}</span>
 			</div>
 			<div class="kpi-sub">PPAT sudah melapor</div>
 		</a>
 		<button
 			type="button"
-			class="kpi-cell"
+			class="kpi-cell kpi-tone-red"
 			style="cursor: pointer;"
 			onclick={() => openAnomalyList('ALL_ANOMALY')}
 			title="Klik untuk meninjau akta beranomali"
 		>
 			<div class="kpi-label">Anomali pajak</div>
-			<div
-				class="kpi-value num"
-				style="color: {summary.total_anomalies > 0 ? 'var(--negative)' : 'var(--text)'};"
-			>
+			<div class="kpi-value num">
 				{formatInt(summary.total_anomalies)}
 			</div>
 			<div class="kpi-sub">Periksa akta →</div>

@@ -273,18 +273,12 @@
 			{/if}
 
 			<div class="sidebar-footer">
-				<div class="identity">
-					<strong>{user.full_name}</strong>
-					<span>{user.nip ?? user.username}</span>
+				<div class="sidebar-access" title={user.section_name ?? user.role}>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="m2 9 10-6 10 6H2ZM5 12v6m5-6v6m4-6v6m5-6v6M3 21h18" />
+					</svg>
+					<span>{user.section_name ?? user.role}</span>
 				</div>
-				<button type="button" class="nav-link" onclick={handleLogout}>
-					<span class="nav-link-main">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-							<path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m1-8h11m-4-4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/>
-						</svg>
-						Keluar
-					</span>
-				</button>
 			</div>
 		</aside>
 
@@ -341,15 +335,8 @@
 				{/if}
 			</div>
 
-			{#if appService.isLiveApi}
-				<div class="section-name">
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<path d="m2 9 10-6 10 6H2ZM5 12v6m5-6v6m4-6v6m5-6v6M3 21h18" />
-					</svg>
-					{user.section_name ?? user.role}
-				</div>
-			{:else}
-				<div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+			<div class="topbar-account">
+				{#if !appService.isLiveApi}
 					<label for="uat-role-switch" class="stamp desktop-only" style="white-space: nowrap;">Peran uji:</label>
 					<select
 						id="uat-role-switch"
@@ -364,8 +351,26 @@
 							</option>
 						{/each}
 					</select>
+				{/if}
+				<div class="topbar-profile">
+					<span class="topbar-avatar" aria-hidden="true">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+							<circle cx="12" cy="8" r="4" />
+							<path d="M5 20a7 7 0 0 1 14 0" stroke-linecap="round" />
+						</svg>
+					</span>
+					<div class="topbar-identity">
+						<strong>{user.full_name}</strong>
+						<span>{user.nip ?? user.username}</span>
+					</div>
 				</div>
-			{/if}
+				<button type="button" class="topbar-logout" onclick={handleLogout} title="Keluar dari akun">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+						<path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m1-8h11m-4-4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+					<span>Keluar</span>
+				</button>
+			</div>
 		</header>
 
 		<div class="frame-sheet-wrap">

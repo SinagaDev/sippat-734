@@ -414,8 +414,8 @@
 		<span class="stamp">Diperbarui {formatDateTimeID(summary.last_updated_at)}</span>
 	</div>
 
-	<div class="kpi-strip">
-		<a class="kpi-cell" href={detailUrl(filter, 'setoran')}>
+	<div class="kpi-strip kpi-strip-colored">
+		<a class="kpi-cell kpi-tone-navy" href={detailUrl(filter, 'setoran')}>
 			<div class="kpi-label">Setoran PPh / NTPN</div>
 			<div class="kpi-value lead num">{formatCompactIDR(summary.total_setoran)}</div>
 			<div class="kpi-sub">
@@ -427,7 +427,7 @@
 				{/if}
 			</div>
 		</a>
-		<a class="kpi-cell" href={detailUrl(filter, 'nilai')}>
+		<a class="kpi-cell kpi-tone-blue" href={detailUrl(filter, 'nilai')}>
 			<div class="kpi-label">Nilai pengalihan</div>
 			<div class="kpi-value num">{formatCompactIDR(summary.total_nilai_pengalihan)}</div>
 			<div class="kpi-sub">
@@ -438,26 +438,23 @@
 				{/if}
 			</div>
 		</a>
-		<a class="kpi-cell" href={detailUrl(filter, 'kepatuhan')}>
+		<a class="kpi-cell kpi-tone-green" href={detailUrl(filter, 'kepatuhan')}>
 			<div class="kpi-label">Kepatuhan PPAT</div>
 			<div class="kpi-value num">
-				{summary.ppat_reported_scoped}<span style="color: var(--muted); font-size: 18px;">/{summary.ppat_total_scoped}</span>
+				{summary.ppat_reported_scoped}<span class="kpi-denom" style="font-size: 18px;">/{summary.ppat_total_scoped}</span>
 			</div>
 			<div class="kpi-sub">{formatInt(summary.total_akta)} akta aktif dilaporkan</div>
 		</a>
-		<a class="kpi-cell" href={detailUrl({ ...filter, anomaly_type: 'ALL_ANOMALY' })}>
+		<a class="kpi-cell kpi-tone-red" href={detailUrl({ ...filter, anomaly_type: 'ALL_ANOMALY' })}>
 			<div class="kpi-label">Anomali pajak</div>
-			<div class="kpi-value num" style="color: {summary.total_anomalies > 0 ? 'var(--negative)' : 'var(--text)'};">
+			<div class="kpi-value num">
 				{formatInt(summary.total_anomalies)}
 			</div>
 			<div class="kpi-sub">{summary.anomaly_below_njop} &lt; NJOP · {summary.anomaly_missing_ntpn} tanpa NTPN</div>
 		</a>
-		<a href="/pkd/ppat?status=UNASSIGNED" class="kpi-cell">
+		<a href="/pkd/ppat?status=UNASSIGNED" class="kpi-cell kpi-tone-amber">
 			<div class="kpi-label">Belum ditugaskan</div>
-			<div
-				class="kpi-value num"
-				style="color: {summary.ppat_unassigned_count > 0 ? 'var(--warning)' : 'var(--text)'};"
-			>
+			<div class="kpi-value num">
 				{formatInt(summary.ppat_unassigned_count)}
 			</div>
 			<div class="kpi-sub">Semua seksi · Atur →</div>
