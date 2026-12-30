@@ -81,6 +81,51 @@ class User(Base):
     section: Mapped[Section | None] = relationship("Section")
 
 
+class ARMaster(Base):
+    __tablename__ = "ar_master"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nip: Mapped[str | None] = mapped_column(String(30), unique=True, nullable=True, index=True)
+    nama: Mapped[str] = mapped_column(String(150), nullable=False)
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id"), nullable=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    section: Mapped[Section | None] = relationship("Section")
+    user: Mapped[User | None] = relationship("User")
+
+
+class WPMaster(Base):
+    __tablename__ = "wp_master"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    npwp_nik: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    npwp16: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    nik: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    nama_wp: Mapped[str] = mapped_column(String(200), nullable=False)
+    alamat: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kelurahan: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    kecamatan: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    kabupaten: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    status_wp: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    jenis_wp: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    nip_ar_raw: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    nama_ar_raw: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    assigned_section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id"), nullable=True, index=True)
+    assigned_ar_id: Mapped[int | None] = mapped_column(ForeignKey("ar_master.id"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    assigned_section: Mapped[Section | None] = relationship("Section")
+    assigned_ar: Mapped[ARMaster | None] = relationship("ARMaster")
+
+
 class PPATMaster(Base):
     __tablename__ = "ppat_master"
 
@@ -88,7 +133,9 @@ class PPATMaster(Base):
     nik_notaris: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
     nama_notaris: Mapped[str] = mapped_column(String(200), nullable=False)
     wilayah_kerja: Mapped[str] = mapped_column(String(200), default="Kab. Tanah Bumbu / Kotabaru", nullable=False)
+    kabupaten: Mapped[str | None] = mapped_column(String(60), nullable=True)
     assigned_section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id"), nullable=True, index=True)
+    assigned_ar_id: Mapped[int | None] = mapped_column(ForeignKey("ar_master.id"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(20), default="UNASSIGNED", nullable=False)  # UNASSIGNED | ASSIGNED | INACTIVE
     auto_created: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -98,6 +145,7 @@ class PPATMaster(Base):
     )
 
     assigned_section: Mapped[Section | None] = relationship("Section")
+    assigned_ar: Mapped[ARMaster | None] = relationship("ARMaster")
 
 
 class PPATAssignmentHistory(Base):
@@ -159,6 +207,10 @@ class ReportBatch(Base):
     file_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     file_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    letter_pdf_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    letter_pdf_stored_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    letter_pdf_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    letter_pdf_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     status: Mapped[str] = mapped_column(String(20), default="STAGING", nullable=False)  # STAGING | COMMITTED | CANCELLED | FAILED
     mapping_mode: Mapped[str] = mapped_column(String(24), default="EXACT_TEMPLATE", nullable=False)
@@ -234,6 +286,7 @@ class PPATTransaction(Base):
     pembeli_kec: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     objek_alamat: Mapped[str | None] = mapped_column(Text, nullable=True)
+    jenis_nomor_hak: Mapped[str | None] = mapped_column(String(160), nullable=True)
     objek_desa_kel: Mapped[str | None] = mapped_column(String(120), nullable=True)
     objek_kec: Mapped[str | None] = mapped_column(String(120), nullable=True)
     luas_tanah_m2: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)

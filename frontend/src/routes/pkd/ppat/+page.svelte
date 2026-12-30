@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
-	import type { SectionKey } from '$lib/types';
+	import type { ARRecord, SectionKey } from '$lib/types';
 	import { readSections } from '$lib/dashboard';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
@@ -17,26 +18,45 @@
 	let errorMsg = $state('');
 
 	// Modals
+	let arList = $state<ARRecord[]>([]);
+	let kabupatenFilter = $state('');
 	let showCreateModal = $state(false);
 	let newNik = $state('');
 	let newNama = $state('');
 	let newWilayah = $state('Kab. Tanah Bumbu');
+	let newKabupaten = $state('Kab. Tanah Bumbu');
 	let newSectionId = $state<number | null>(2);
+	let newArId = $state<number | null>(null);
 
 	let editPpat = $state<PPATRecord | null>(null);
 	let editNama = $state('');
 	let editWilayah = $state('');
+	let editKabupaten = $state('');
 	let editStatus = $state<PPATStatus>('ASSIGNED');
 
 	let assignTargetIds = $state<number[]>([]);
 	let assignSectionId = $state<number | null>(2);
+	let assignArId = $state<number | null>(null);
+	let assignKabupaten = $state('');
 	let assignReason = $state('');
+
+	onMount(() => {
+		if (appService.isLiveApi) {
+			appService.fetchArList().then((rows) => (arList = rows)).catch(() => null);
+		}
+	});
 
 	let historyPpat = $state<PPATRecord | null>(null);
 	let historyItems = $state<PPATAssignmentHistory[]>([]);
 
 	const pengawasanSections = $derived(
 		appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN' && s.is_active)
+	);
+	const assignArOptions = $derived(
+		assignSectionId ? arList.filter((a) => a.section_id === assignSectionId) : []
+	);
+	const createArOptions = $derived(
+		newSectionId ? arList.filter((a) => a.section_id === newSectionId) : []
 	);
 
 	const unassignedTotal = $derived(
@@ -47,9 +67,10 @@
 		const q = search.trim().toLowerCase();
 		return appService.db.ppats.filter((p) => {
 			if (statusTab !== 'ALL' && p.status !== statusTab) return false;
+			if (kabupatenFilter && (p.kabupaten ?? '') !== kabupatenFilter) return false;
 			if (sectionFilter.length && !sectionFilter.includes(p.assigned_section_id ?? 'UNASSIGNED')) return false;
 			if (q) {
-				const hay = `${p.nik_notaris} ${p.nama_notaris} ${p.wilayah_kerja} ${p.assigned_section_name ?? ''}`.toLowerCase();
+				const hay = `${p.nik_notaris} ${p.nama_notaris} ${p.wilayah_kerja} ${p.kabupaten ?? ''} ${p.assigned_ar_name ?? ''} ${p.assigned_section_name ?? ''}`.toLowerCase();
 				if (!hay.includes(q)) return false;
 			}
 			return true;
@@ -68,10 +89,12 @@
 		}
 	}
 
-	function openAssignModal(ids: number[], currentSectionId: number | null = null) {
+	function openAssignModal(ids: number[], currentSectionId: number | null = null, currentArId: number | null = null, currentKab = '') {
 		errorMsg = '';
 		assignTargetIds = ids;
 		assignSectionId = currentSectionId ?? pengawasanSections[0]?.id ?? null;
+		assignArId = currentArId;
+		assignKabupaten = currentKab;
 		assignReason = '';
 	}
 
@@ -79,7 +102,10 @@
 		e.preventDefault();
 		errorMsg = '';
 		try {
-			await appService.assignPpatsToSection(assignTargetIds, assignSectionId, assignReason);
+			await appService.assignPpatsToSection(assignTargetIds, assignSectionId, assignReason, {
+				assigned_ar_id: assignArId,
+				kabupaten: assignKabupaten || null
+			});
 			const targetName =
 				pengawasanSections.find((s) => s.id === assignSectionId)?.name ?? 'Belum ditugaskan';
 			noticeMsg = `${assignTargetIds.length} PPAT berhasil ditempatkan ke ${targetName}.`;
@@ -97,13 +123,16 @@
 			const created = await appService.createPpat({
 				nik_notaris: newNik,
 				nama_notaris: newNama,
-				wilayah_kerja: newWilayah,
-				assigned_section_id: newSectionId
+				wilayah_kerja: newKabupaten || newWilayah,
+				kabupaten: newKabupaten || null,
+				assigned_section_id: newSectionId,
+				assigned_ar_id: newArId
 			});
 			noticeMsg = `Master PPAT "${created.nama_notaris}" (NIK ${created.nik_notaris}) berhasil ditambahkan.`;
 			showCreateModal = false;
 			newNik = '';
 			newNama = '';
+			newArId = null;
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Gagal menambah Master PPAT.';
 		}
@@ -114,6 +143,7 @@
 		editPpat = p;
 		editNama = p.nama_notaris;
 		editWilayah = p.wilayah_kerja;
+		editKabupaten = p.kabupaten ?? '';
 		editStatus = p.status;
 	}
 
@@ -124,7 +154,8 @@
 		try {
 			const updated = await appService.updatePpat(editPpat.id, {
 				nama_notaris: editNama,
-				wilayah_kerja: editWilayah,
+				wilayah_kerja: editKabupaten || editWilayah,
+				kabupaten: editKabupaten || null,
 				status: editStatus
 			});
 			noticeMsg = `Master PPAT "${updated.nama_notaris}" berhasil diperbarui.`;
@@ -231,6 +262,12 @@
 	/>
 
 	<SectionFilter selected={sectionFilter} onchange={(ids) => { sectionFilter = ids; selectedIds = []; }} />
+
+	<select class="control-select" aria-label="Filter Kabupaten" bind:value={kabupatenFilter}>
+		<option value="">Semua Kabupaten</option>
+		<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
+		<option value="Kab. Kotabaru">Kab. Kotabaru</option>
+	</select>
 </div>
 
 <section class="panel">
@@ -251,8 +288,9 @@
 						</th>
 						<th>NIK Notaris</th>
 						<th>Nama PPAT / Notaris</th>
-						<th>Seksi Pengawasan</th>
-						<th class="num-col">Volume & Akta YTD</th>
+						<th>Kabupaten</th>
+						<th>Seksi &amp; AR</th>
+						<th class="num-col">Volume &amp; Akta YTD</th>
 						<th>Status</th>
 						<th style="text-align: right;">Tindakan</th>
 					</tr>
@@ -279,7 +317,19 @@
 									{/if}
 								</span>
 							</td>
-							<td>{p.assigned_section_name ?? '—'}</td>
+							<td>
+								{#if p.kabupaten}
+									<span class="pill">{p.kabupaten}</span>
+								{:else}
+									<span style="color: var(--muted);">—</span>
+								{/if}
+							</td>
+							<td>
+								<span>{p.assigned_section_name ?? '—'}</span>
+								{#if p.assigned_ar_name}
+									<span class="cell-sub">AR: {p.assigned_ar_name}</span>
+								{/if}
+							</td>
 							<td class="num-col">
 								<span style="font-weight: 500;">{formatIDR(p.total_nilai_ytd)}</span>
 								<span class="cell-sub num">
@@ -300,9 +350,9 @@
 									type="button"
 									class="btn-link"
 									style="margin-right: 10px;"
-									onclick={() => openAssignModal([p.id], p.assigned_section_id)}
+									onclick={() => openAssignModal([p.id], p.assigned_section_id, p.assigned_ar_id ?? null, p.kabupaten ?? '')}
 								>
-									{p.assigned_section_id ? 'Pindah seksi' : 'Tugaskan seksi'}
+									{p.assigned_section_id ? 'Pindah seksi / AR' : 'Tugaskan seksi / AR'}
 								</button>
 								<button
 									type="button"
@@ -333,9 +383,9 @@
 			if (e.target === e.currentTarget) assignTargetIds = [];
 		}}
 	>
-		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Penugasan Seksi Pengawasan">
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Penugasan Seksi / AR">
 			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 6px;">
-				Penugasan Seksi Pengawasan ({assignTargetIds.length} PPAT)
+				Penugasan Seksi / AR ({assignTargetIds.length} PPAT)
 			</h2>
 			<p style="font-size: 13px; color: var(--muted); margin-bottom: 16px;">
 				Seluruh transaksi aktif dan arsip PPAT terkait akan langsung masuk ke ruang lingkup Seksi Pengawasan tujuan.
@@ -357,12 +407,50 @@
 						onchange={(e) => {
 							const v = (e.currentTarget as HTMLSelectElement).value;
 							assignSectionId = v === '' ? null : Number(v);
+							const curAr = arList.find((a) => a.id === assignArId);
+							if (!assignSectionId || curAr?.section_id !== assignSectionId) assignArId = null;
 						}}
 					>
 						{#each pengawasanSections as sec (sec.id)}
 							<option value={sec.id}>{sec.name} ({sec.code})</option>
 						{/each}
 						<option value="">— Lepas penugasan (Belum ditugaskan) —</option>
+					</select>
+				</div>
+
+				<div class="form-field">
+					<label for="assign-ar">Account Representative (AR)</label>
+					<select
+						id="assign-ar"
+						class="form-input"
+						disabled={!assignSectionId}
+						value={assignArId ?? ''}
+						onchange={(e) => {
+							const v = (e.currentTarget as HTMLSelectElement).value;
+							assignArId = v === '' ? null : Number(v);
+						}}
+					>
+						<option value="">
+							{#if !assignSectionId}
+								— Pilih Seksi Pengawasan dulu —
+							{:else if assignArOptions.length === 0}
+								— Tidak ada AR di seksi ini —
+							{:else}
+								— Tanpa AR / kosongkan —
+							{/if}
+						</option>
+						{#each assignArOptions as ar (ar.id)}
+							<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
+						{/each}
+					</select>
+				</div>
+
+				<div class="form-field">
+					<label for="assign-kab">Wilayah Kabupaten</label>
+					<select id="assign-kab" class="form-input" bind:value={assignKabupaten}>
+						<option value="">— Tidak diubah / kosong —</option>
+						<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
+						<option value="Kab. Kotabaru">Kab. Kotabaru</option>
 					</select>
 				</div>
 
@@ -434,6 +522,13 @@
 					<input id="create-wilayah" class="form-input" type="text" bind:value={newWilayah} />
 				</div>
 				<div class="form-field">
+					<label for="create-kab">Kabupaten</label>
+					<select id="create-kab" class="form-input" bind:value={newKabupaten}>
+						<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
+						<option value="Kab. Kotabaru">Kab. Kotabaru</option>
+					</select>
+				</div>
+				<div class="form-field">
 					<label for="create-sec">Penempatan Seksi Pengawasan awal</label>
 					<select
 						id="create-sec"
@@ -442,11 +537,39 @@
 						onchange={(e) => {
 							const v = (e.currentTarget as HTMLSelectElement).value;
 							newSectionId = v === '' ? null : Number(v);
+							const curAr = arList.find((a) => a.id === newArId);
+							if (!newSectionId || curAr?.section_id !== newSectionId) newArId = null;
 						}}
 					>
 						<option value="">Belum ditugaskan</option>
 						{#each pengawasanSections as sec (sec.id)}
 							<option value={sec.id}>{sec.name}</option>
+						{/each}
+					</select>
+				</div>
+				<div class="form-field">
+					<label for="create-ar">Account Representative (AR)</label>
+					<select
+						id="create-ar"
+						class="form-input"
+						disabled={!newSectionId}
+						value={newArId ?? ''}
+						onchange={(e) => {
+							const v = (e.currentTarget as HTMLSelectElement).value;
+							newArId = v === '' ? null : Number(v);
+						}}
+					>
+						<option value="">
+							{#if !newSectionId}
+								— Pilih Seksi Pengawasan dulu —
+							{:else if createArOptions.length === 0}
+								— Tidak ada AR di seksi ini —
+							{:else}
+								— Belum ditentukan —
+							{/if}
+						</option>
+						{#each createArOptions as ar (ar.id)}
+							<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
 						{/each}
 					</select>
 				</div>
@@ -487,6 +610,17 @@
 				<div class="form-field">
 					<label for="ed-wilayah">Wilayah kerja</label>
 					<input id="ed-wilayah" class="form-input" type="text" bind:value={editWilayah} />
+				</div>
+				<div class="form-field">
+					<label for="ed-kab">Kabupaten</label>
+					<select id="ed-kab" class="form-input" bind:value={editKabupaten}>
+						<option value="">— Kosong —</option>
+						<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
+						<option value="Kab. Kotabaru">Kab. Kotabaru</option>
+					</select>
+				</div>
+				<div style="font-size: 12px; color: var(--muted); padding: 8px 10px; border-radius: var(--radius-control); background: var(--raised);">
+					Untuk mengganti Seksi Pengawasan atau AR, gunakan tombol <strong>Pindah seksi / AR</strong>.
 				</div>
 				<div class="form-field">
 					<label for="ed-status">Status keaktifan</label>

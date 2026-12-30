@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatInt, MONTH_SHORT_ID } from '$lib/format';
+	import { formatInt, formatPct, MONTH_SHORT_ID } from '$lib/format';
 	import type { ComplianceRow } from '$lib/types';
 
 	interface Props {
@@ -11,13 +11,23 @@
 	}
 
 	let { rows, year, selectedMonth, showSection = false, onSelectCell }: Props = $props();
+	let expandedPpatId = $state<number | null>(null);
+
+	function rowTotalAkta(row: ComplianceRow): number {
+		if (typeof row.total_akta_year === 'number') return row.total_akta_year;
+		return row.months.reduce((sum, m) => sum + (m.akta_count || 0), 0);
+	}
+
+	function toggleExpand(ppatId: number) {
+		expandedPpatId = expandedPpatId === ppatId ? null : ppatId;
+	}
 </script>
 
 <section class="panel">
 	<div class="panel-header">
 		<div>
 			<h2>Kepatuhan pelaporan PPAT · {year}</h2>
-			<div class="panel-meta">Pilih sel untuk memfilter laporan bulanan</div>
+			<div class="panel-meta">Klik nama PPAT atau jumlah akta untuk membuka rincian jenis transaksi tepat di bawahnya</div>
 		</div>
 		<div style="display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap;">
 			<span style="display: inline-flex; align-items: center; gap: 6px;">
@@ -47,18 +57,31 @@
 								{mShort}
 							</th>
 						{/each}
-						<th class="num-col">Bulan lapor</th>
+						<th class="num-col" style="min-width: 92px;">Bulan lapor</th>
+						<th class="num-col" style="min-width: 96px;">Jumlah akta</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each rows as row (row.ppat_id)}
-						<tr>
+						<tr style={expandedPpatId === row.ppat_id ? 'background: var(--active);' : ''}>
 							<td>
-								<span style="font-weight: 500;">{row.nama_notaris}</span>
+								<button
+									type="button"
+									class="btn-link"
+									style="font-weight: 600; text-align: left; padding: 0; height: auto; min-height: 0; display: inline-flex; align-items: center; gap: 6px;"
+									aria-expanded={expandedPpatId === row.ppat_id}
+									onclick={() => toggleExpand(row.ppat_id)}
+								>
+									<span style="font-size: 11px; color: var(--muted);">{expandedPpatId === row.ppat_id ? '▾' : '▸'}</span>
+									<span>{row.nama_notaris}</span>
+								</button>
 								<span class="cell-sub">
 									<span class="mono-id">{row.nik_notaris}</span>
 									{#if showSection}
 										· {row.section_name ?? 'Belum ditugaskan'}
+									{/if}
+									{#if row.kabupaten}
+										· {row.kabupaten}
 									{/if}
 								</span>
 							</td>
@@ -87,7 +110,77 @@
 							<td class="num-col" style="font-weight: 500;">
 								{row.reported_months}<span style="color: var(--muted); font-weight: 400;">/12</span>
 							</td>
+							<td class="num-col" style="font-weight: 600;">
+								<button
+									type="button"
+									class="btn-link num"
+									style="font-weight: 600; padding: 0; height: auto; min-height: 0;"
+									onclick={() => toggleExpand(row.ppat_id)}
+									title="Lihat rincian jenis transaksi di bawah"
+								>
+									{formatInt(rowTotalAkta(row))}
+								</button>
+							</td>
 						</tr>
+
+						{#if expandedPpatId === row.ppat_id}
+							<tr style="background: var(--raised);">
+								<td colspan="15" style="padding: 16px 20px;">
+									<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
+										<div>
+											<div style="font-size: 14px; font-weight: 600; color: var(--text);">
+												Rincian jenis transaksi — {row.nama_notaris} ({formatInt(rowTotalAkta(row))} akta · {year})
+											</div>
+											<div style="font-size: 12px; color: var(--muted); margin-top: 2px;">
+												{#if row.section_name}{row.section_name}{/if}
+												{#if row.ar_name} · AR: {row.ar_name}{/if}
+												{#if row.kabupaten} · {row.kabupaten}{/if}
+											</div>
+										</div>
+										<div style="display: flex; gap: 8px; align-items: center;">
+											<a
+												href="/pengawasan/transaksi?year={year}&ppat={row.ppat_id}"
+												class="btn btn-primary"
+												style="height: 32px; padding: 0 12px; font-size: 12px;"
+											>
+												Lihat semua akta PPAT →
+											</a>
+											<button
+												type="button"
+												class="btn"
+												style="height: 32px; padding: 0 10px; font-size: 12px;"
+												onclick={() => (expandedPpatId = null)}
+											>
+												Tutup
+											</button>
+										</div>
+									</div>
+
+									{#if !(row.jenis_breakdown?.length)}
+										<div style="font-size: 13px; color: var(--muted);">
+											Belum ada rincian jenis transaksi yang dapat ditampilkan pada lingkup akses ini.
+										</div>
+									{:else}
+										<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px;">
+											{#each row.jenis_breakdown as item (item.code)}
+												<div style="display: grid; gap: 4px;">
+													<div style="display: flex; justify-content: space-between; font-size: 13px;">
+														<span style="font-weight: 500;">{item.label}</span>
+														<span class="num">
+															<strong>{formatInt(item.count)}</strong> akta
+															<span style="color: var(--muted);">({formatPct(rowTotalAkta(row) > 0 ? (item.count / rowTotalAkta(row)) * 100 : 0)})</span>
+														</span>
+													</div>
+													<div style="height: 7px; background: var(--raised); border-radius: 999px; overflow: hidden;">
+														<div style="height: 100%; width: {Math.min(100, rowTotalAkta(row) > 0 ? (item.count / rowTotalAkta(row)) * 100 : 0)}%; background: var(--chart-blue); border-radius: 999px;"></div>
+													</div>
+												</div>
+											{/each}
+										</div>
+									{/if}
+								</td>
+							</tr>
+						{/if}
 					{/each}
 				</tbody>
 			</table>

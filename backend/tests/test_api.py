@@ -181,7 +181,7 @@ def test_pkd_raw_download_versions_and_assign_ppat(client: TestClient):
     actions = {log["action"] for log in logs}
     assert {"UPLOAD_COMMIT", "PPAT_ASSIGN", "RAW_DOWNLOAD"}.issubset(actions)
 
-    # Export XLSX works, splits into 1 sheet per PPAT, and matches exact PMK 261/2016 Format template (A..AA)
+    # Export XLSX works, splits into 1 sheet per PPAT, and matches PMK 261/2016 + JENIS DAN NOMOR HAK template (A..AB)
     exp_xlsx = client.get("/api/v1/transactions/export?format=xlsx&year=2026&month=11")
     assert exp_xlsx.status_code == 200
     assert exp_xlsx.content[:2] == b"PK"
@@ -191,16 +191,18 @@ def test_pkd_raw_download_versions_and_assign_ppat(client: TestClient):
     assert "Laila Nurjannah, S.H., M.Kn." in wb_exp.sheetnames
     assert all(len(name) <= 31 for name in wb_exp.sheetnames)
     for ws_exp in wb_exp.worksheets:
-        assert ws_exp.max_column == 27
+        assert ws_exp.max_column == 28
         assert ws_exp.freeze_panes == "A8"
-        assert ws_exp.auto_filter.ref == "A7:AA7"
-        assert [ws_exp.cell(7, c).value for c in range(1, 28)] == [f"({i})" for i in range(5, 32)]
+        assert ws_exp.auto_filter.ref == "A7:AB7"
+        assert [ws_exp.cell(7, c).value for c in range(1, 29)] == [f"({i})" for i in range(5, 33)]
         assert ws_exp["A5"].value == "NO."
         assert ws_exp["B5"].value == "AKTA"
         assert ws_exp["E5"].value == "IDENTITAS PENJUAL"
         assert ws_exp["J5"].value == "IDENTITAS PEMBELI"
-        assert ws_exp["X5"].value == "BUKTI PENYETORAN"
-        assert ws_exp["AA5"].value == "KET"
+        assert ws_exp["O5"].value == "JENIS DAN NOMOR HAK"
+        assert ws_exp["P5"].value == "ALAMAT TANAH/BANGUNAN"
+        assert ws_exp["Y5"].value == "BUKTI PENYETORAN"
+        assert ws_exp["AB5"].value == "KET"
         assert ws_exp["C1"].value != "Gabungan"
         assert ws_exp["A8"].value == 1
 
@@ -711,7 +713,7 @@ def test_should_fix_ppat_unassign_jan_mom_ip_formula_and_mysql_ddl(client: TestC
     ws_out = wb_out["PPAT Uji Unassign"]
     assert ws_out["E8"].value == "'=SUM(1,2)" and ws_out["E8"].data_type == "s"
     assert ws_out["J8"].value == "'+62812345678" and ws_out["J8"].data_type == "s"
-    assert ws_out["AA8"].value == "'@evil" and ws_out["AA8"].data_type == "s"
+    assert ws_out["AB8"].value == "'@evil" and ws_out["AB8"].data_type == "s"
 
 
 def test_must_fix_prod_db_fail_fast_and_random_passwords(monkeypatch, tmp_path):
@@ -948,3 +950,226 @@ def test_v120_multiselect_range_filters_and_tx_ids_export(client: TestClient):
         },
     )
     assert bad_user.status_code == 400
+
+
+def test_v126_all_new_features_end_to_end(client: TestClient):
+    # 1. Dynamic mapping template + 28-col upload with JENIS DAN NOMOR HAK + PDF letter upload
+    _login(client, "pkd")
+    tpl = client.get("/api/v1/admin/mapping-templates").json()
+    assert len(tpl["fields"]) == 28
+    assert tpl["fields"][14]["key"] == "jenis_nomor_hak"
+    assert tpl["fields"][14]["petunjuk_no"] == "(19)"
+
+    # Save dynamic custom column reordering / update and restore
+    upd_tpl = client.put("/api/v1/admin/mapping-templates", json={"fields": tpl["fields"]})
+    assert upd_tpl.status_code == 200
+    assert len(upd_tpl.json()["fields"]) == 28
+
+    # Upload 28-col Excel with JENIS DAN NOMOR HAK + attach PDF scan surat
+    _login(client, "pelayanan")
+    from app.excel_engine import build_raw_excel_bytes
+
+    raw_28 = build_raw_excel_bytes(
+        "Notaris Uji 28 Kolom, S.H.",
+        "6310777788889999",
+        2,
+        2026,
+        [
+            {
+                "no_akta": "55/II/2026",
+                "tgl_akta": "2026-02-14",
+                "jenis_transaksi": "Penjualan",
+                "penjual_nama": "PT Uji Penjual Hak",
+                "penjual_npwp_nik": "6310770011223344",
+                "penjual_alamat": "Jl. Pelabuhan",
+                "penjual_desa_kel": "Bersujud",
+                "penjual_kec": "Simpang Empat",
+                "pembeli_nama": "H. Pembeli Hak",
+                "pembeli_npwp_nik": "6310880011223344",
+                "pembeli_alamat": "Jl. Kodeco",
+                "pembeli_desa_kel": "Bersujud",
+                "pembeli_kec": "Simpang Empat",
+                "jenis_nomor_hak": "SHM No. 09988/Bersujud",
+                "objek_alamat": "Jl. Transmigrasi",
+                "objek_desa_kel": "Bersujud",
+                "objek_kec": "Simpang Empat",
+                "luas_tanah_m2": 200,
+                "luas_bangunan_m2": 100,
+                "nop": "63.10.051.003.001-0999.0",
+                "njop_tanah": 90_000_000,
+                "njop_bangunan": 110_000_000,
+                "nilai_pengalihan": 250_000_000,
+                "ntpn": "734202602999K1",
+                "tgl_penyetoran": "2026-02-14",
+                "jumlah_setoran": 6_250_000,
+                "keterangan": "Lunas",
+            }
+        ],
+    )
+    prev = client.post(
+        "/api/v1/uploads/preview",
+        files={"file": ("uji_28_kolom.xlsx", raw_28, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert prev.status_code == 200, prev.text
+    b28 = prev.json()["batch"]
+    assert b28["mapping_mode"] == "EXACT_TEMPLATE"
+    assert prev.json()["previewRows"][0]["jenis_nomor_hak"] == "SHM No. 09988/Bersujud"
+
+    # Reject non-PDF and invalid magic header, accept valid %PDF-
+    assert (
+        client.post(
+            f"/api/v1/uploads/{b28['id']}/letter-pdf",
+            files={"file": ("bukan.txt", b"hello", "text/plain")},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/v1/uploads/{b28['id']}/letter-pdf",
+            files={"file": ("palsu.pdf", b"NOTPDF", "application/pdf")},
+        ).status_code
+        == 400
+    )
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+    up_pdf = client.post(
+        f"/api/v1/uploads/{b28['id']}/letter-pdf",
+        files={"file": ("Surat_Pengantar_Feb.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up_pdf.status_code == 200, up_pdf.text
+    assert up_pdf.json()["letter_pdf_filename"] == "Surat_Pengantar_Feb.pdf"
+
+    cm = client.post(f"/api/v1/uploads/{b28['id']}/commit")
+    assert cm.status_code == 200, cm.text
+    committed = cm.json()
+    new_ppat_id = committed["ppat_id"]
+
+    # Download PDF works for uploader & PKD
+    dl_pdf = client.get(f"/api/v1/batches/{committed['id']}/letter-pdf")
+    assert dl_pdf.status_code == 200
+    assert dl_pdf.content == pdf_bytes
+
+    # 2. Master AR (with user link) + PPAT assign AR & Kabupaten (Kotabaru / Tanah Bumbu)
+    _login(client, "pkd")
+    u_ar = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "ar_kotabaru",
+            "full_name": "AR Kotabaru Uji",
+            "nip": "199505052019021001",
+            "role": "PENGAWASAN",
+            "section_id": 4,
+            "password": "password123",
+            "is_active": True,
+        },
+    ).json()
+    ar_res = client.post(
+        "/api/v1/admin/ar",
+        json={
+            "nama": "AR Kotabaru Uji",
+            "nip": "199505052019021001",
+            "section_id": 4,
+            "user_id": u_ar["id"],
+            "is_active": True,
+        },
+    )
+    assert ar_res.status_code == 201, ar_res.text
+    ar_obj = ar_res.json()
+    assert ar_obj["user_username"] == "ar_kotabaru"
+    # Updating same AR keeps its own user_id without 409
+    assert (
+        client.patch(
+            f"/api/v1/admin/ar/{ar_obj['id']}",
+            json={
+                "nama": "AR Kotabaru Uji",
+                "nip": "199505052019021001",
+                "section_id": 4,
+                "user_id": u_ar["id"],
+                "is_active": True,
+            },
+        ).status_code
+        == 200
+    )
+
+    # Assign PPAT with AR & Kabupaten
+    asg = client.post(
+        f"/api/v1/ppat/{new_ppat_id}/assign",
+        json={
+            "section_id": 4,
+            "assigned_ar_id": ar_obj["id"],
+            "kabupaten": "Kab. Kotabaru",
+            "reason": "Penugasan AR Kotabaru",
+        },
+    )
+    assert asg.status_code == 200
+    ppat_info = next(p for p in client.get("/api/v1/ppat").json() if p["id"] == new_ppat_id)
+    assert ppat_info["kabupaten"] == "Kab. Kotabaru"
+    assert ppat_info["assigned_ar_id"] == ar_obj["id"]
+
+    # 3. Compliance total_akta_year & jenis_breakdown
+    comp = client.get(f"/api/v1/dashboard/compliance?year=2026&ppat_ids={new_ppat_id}").json()
+    assert len(comp) == 1
+    assert comp[0]["total_akta_year"] == 1
+    assert comp[0]["jenis_breakdown"] == [{"code": "PENJUALAN", "label": "Penjualan", "count": 1}]
+
+    # 4. Master File WP + strict PENGAWASAN & AR-user scoping
+    # Before assigning WP to ar_kotabaru, ar_kotabaru sees 0 transactions
+    _login(client, "ar_kotabaru", "password123")
+    assert client.get("/api/v1/transactions?year=2026").json()["total"] == 0
+
+    # PKD assigns WP 6310770011223344 to section 4 + ar_obj via CSV import
+    _login(client, "pkd")
+    csv_wp = "npwp_nik,nama_wp,alamat,kabupaten,section_code,ar_nip\n6310770011223344,PT Uji Penjual Hak,Jl. Pelabuhan,Kotabaru,PENGAWASAN_3,199505052019021001\n"
+    imp = client.post(
+        "/api/v1/admin/wp/import",
+        files={"file": ("master_wp.csv", csv_wp.encode("utf-8"), "text/csv")},
+    )
+    assert imp.status_code == 200
+    assert imp.json()["created"] == 1
+
+    # Now ar_kotabaru sees ONLY that WP's transaction (with jenis_nomor_hak)!
+    _login(client, "ar_kotabaru", "password123")
+    ar_txs = client.get("/api/v1/transactions?year=2026").json()
+    assert ar_txs["total"] == 1
+    tx_item = ar_txs["items"][0]
+    assert tx_item["jenis_nomor_hak"] == "SHM No. 09988/Bersujud"
+
+    # 5. PENGAWASAN/AR must NOT edit transactions (403); PKD can edit (recomputes anomaly)
+    denied_tx = client.patch(
+        f"/api/v1/transactions/{tx_item['id']}",
+        json={"nilai_pengalihan": 150_000_000, "jenis_nomor_hak": "SHGB No. 00111/Kotabaru"},
+    )
+    assert denied_tx.status_code == 403
+
+    _login(client, "pkd")
+    ed_tx = client.patch(
+        f"/api/v1/transactions/{tx_item['id']}",
+        json={"nilai_pengalihan": 150_000_000, "jenis_nomor_hak": "SHGB No. 00111/Kotabaru"},
+    )
+    assert ed_tx.status_code == 200, ed_tx.text
+    assert ed_tx.json()["jenis_nomor_hak"] == "SHGB No. 00111/Kotabaru"
+    assert ed_tx.json()["flag_below_njop"] is True
+
+    # 6. Dashboard PPAT filter + Export Excel for Was 1 (section_id=2) & Jan–Feb 2026 shows "Jan–Feb" in C3
+    _login(client, "pkd")
+    sum_single_ppat = client.get(f"/api/v1/dashboard/summary?year=2026&ppat_ids={new_ppat_id}").json()
+    assert sum_single_ppat["total_akta"] == 1
+
+    exp_was1 = client.get("/api/v1/transactions/export?format=xlsx&year=2026&months=1,2&section_id=2")
+    assert exp_was1.status_code == 200
+    assert "Seksi_Pengawasan_I_2026_Jan-Feb.xlsx" in exp_was1.headers["content-disposition"]
+    wb_was1 = openpyxl.load_workbook(io.BytesIO(exp_was1.content))
+    for ws_w in wb_was1.worksheets:
+        assert ws_w["C3"].value == "Jan–Feb"
+
+    # 7. PKD edit & delete submitted batch
+    ed_b = client.patch(
+        f"/api/v1/batches/{committed['id']}",
+        json={"period_month": 3, "period_year": 2026},
+    )
+    assert ed_b.status_code == 200
+    assert ed_b.json()["period_month"] == 3
+    assert ed_b.json()["anomaly_out_of_period"] == 1  # Feb deed in March period
+
+    del_b = client.delete(f"/api/v1/batches/{committed['id']}")
+    assert del_b.status_code == 200
+    assert client.get(f"/api/v1/dashboard/summary?year=2026&ppat_ids={new_ppat_id}").json()["total_akta"] == 0

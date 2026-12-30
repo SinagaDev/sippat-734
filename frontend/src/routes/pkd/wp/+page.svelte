@@ -1,0 +1,500 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { appService } from '$lib/api/store.svelte';
+	import { formatInt } from '$lib/format';
+	import type { ARRecord, WPRecord } from '$lib/types';
+
+	let items = $state<WPRecord[]>([]);
+	let total = $state(0);
+	let pageNum = $state(1);
+	let pageSize = 50;
+	let search = $state('');
+	let sectionFilter = $state('');
+	let arList = $state<ARRecord[]>([]);
+	let selectedIds = $state<number[]>([]);
+
+	let noticeMsg = $state('');
+	let errorMsg = $state('');
+	let loading = $state(false);
+
+	// Create/Edit modal
+	let showModal = $state(false);
+	let editingWpId = $state<number | undefined>(undefined);
+	let wNpwp = $state('');
+	let wNpwp16 = $state('');
+	let wNik = $state('');
+	let wNama = $state('');
+	let wAlamat = $state('');
+	let wKel = $state('');
+	let wKec = $state('');
+	let wKab = $state('Kab. Tanah Bumbu');
+	let wStatusWp = $state('NORMAL');
+	let wJenisWp = $state('OP');
+	let wSectionId = $state<number | null>(null);
+	let wArId = $state<number | null>(null);
+
+	// Bulk assign modal
+	let showBulk = $state(false);
+	let bulkSectionId = $state<number | null>(null);
+	let bulkArId = $state<number | null>(null);
+
+	const pengawasanSections = $derived(
+		appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN' && s.is_active)
+	);
+	const modalArOptions = $derived(
+		wSectionId ? arList.filter((a) => a.section_id === wSectionId) : []
+	);
+	const bulkArOptions = $derived(
+		bulkSectionId ? arList.filter((a) => a.section_id === bulkSectionId) : []
+	);
+
+	async function loadData() {
+		if (!appService.isLiveApi) return;
+		loading = true;
+		try {
+			const res = await appService.fetchWpList({
+				search,
+				section_id: sectionFilter,
+				page: pageNum,
+				page_size: pageSize
+			});
+			items = res.items;
+			total = res.total;
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal memuat Master File WP.';
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(async () => {
+		if (appService.isLiveApi) {
+			arList = await appService.fetchArList().catch(() => []);
+		}
+		await loadData();
+	});
+
+	function openCreate() {
+		errorMsg = '';
+		editingWpId = undefined;
+		wNpwp = '';
+		wNpwp16 = '';
+		wNik = '';
+		wNama = '';
+		wAlamat = '';
+		wKel = '';
+		wKec = '';
+		wKab = 'Kab. Tanah Bumbu';
+		wStatusWp = 'NORMAL';
+		wJenisWp = 'OP';
+		wSectionId = pengawasanSections[0]?.id ?? null;
+		wArId = null;
+		showModal = true;
+	}
+
+	function openEdit(wp: WPRecord) {
+		errorMsg = '';
+		editingWpId = wp.id;
+		wNpwp = wp.npwp_nik;
+		wNpwp16 = wp.npwp16 ?? '';
+		wNik = wp.nik ?? '';
+		wNama = wp.nama_wp;
+		wAlamat = wp.alamat ?? '';
+		wKel = wp.kelurahan ?? '';
+		wKec = wp.kecamatan ?? '';
+		wKab = wp.kabupaten ?? '';
+		wStatusWp = wp.status_wp ?? 'NORMAL';
+		wJenisWp = wp.jenis_wp ?? 'OP';
+		wSectionId = wp.assigned_section_id;
+		wArId = wp.assigned_ar_id;
+		showModal = true;
+	}
+
+	async function submitWp(e: SubmitEvent) {
+		e.preventDefault();
+		errorMsg = '';
+		try {
+			await appService.saveWp({
+				id: editingWpId,
+				npwp_nik: wNpwp,
+				npwp16: wNpwp16 || null,
+				nik: wNik || null,
+				nama_wp: wNama,
+				alamat: wAlamat || null,
+				kelurahan: wKel || null,
+				kecamatan: wKec || null,
+				kabupaten: wKab || null,
+				status_wp: wStatusWp || null,
+				jenis_wp: wJenisWp || null,
+				assigned_section_id: wSectionId,
+				assigned_ar_id: wArId
+			});
+			showModal = false;
+			noticeMsg = editingWpId ? 'Data WP berhasil diperbarui.' : 'Master WP baru berhasil ditambahkan.';
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menyimpan data WP.';
+		}
+	}
+
+	async function handleDelete(wp: WPRecord) {
+		try {
+			await appService.deleteWp(wp.id);
+			noticeMsg = `WP "${wp.nama_wp}" (${wp.npwp_nik}) dihapus.`;
+			selectedIds = selectedIds.filter((id) => id !== wp.id);
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menghapus WP.';
+		}
+	}
+
+	async function handleImport(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		errorMsg = '';
+		try {
+			const res = await appService.importWpFile(file);
+			const arNote = res.ars_created ? `, ${res.ars_created} AR baru terdaftar otomatis` : '';
+			noticeMsg = `Impor selesai: ${res.created} WP baru, ${res.updated} WP diperbarui${arNote}.`;
+			pageNum = 1;
+			arList = await appService.fetchArList().catch(() => arList);
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengimpor file WP.';
+		}
+	}
+
+	async function submitBulkAssign(e: SubmitEvent) {
+		e.preventDefault();
+		errorMsg = '';
+		try {
+			await appService.bulkAssignWp(selectedIds, bulkSectionId, bulkArId);
+			noticeMsg = `${selectedIds.length} Wajib Pajak berhasil di-assign.`;
+			selectedIds = [];
+			showBulk = false;
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menyimpan assign massal.';
+		}
+	}
+</script>
+
+<svelte:head>
+	<title>Master Data File WP — SIPPAT 734</title>
+</svelte:head>
+
+<div class="title-row">
+	<div>
+		<h1>Master Data File WP</h1>
+		<p class="title-sub">
+			Assign Wajib Pajak (NPWP/NIK) ke Seksi Pengawasan dan AR. Akun Pengawasan hanya dapat melihat transaksi akta milik WP yang di-assign ke seksinya.
+		</p>
+	</div>
+	<div class="title-actions">
+		{#if selectedIds.length > 0}
+			<button type="button" class="btn" onclick={() => { bulkSectionId = pengawasanSections[0]?.id ?? null; bulkArId = null; showBulk = true; }}>
+				Assign {selectedIds.length} WP
+			</button>
+		{/if}
+		<label class="btn" style="cursor: pointer;">
+			Impor CSV / Excel
+			<input type="file" accept=".csv,.xlsx,.xlsm" style="display: none;" onchange={handleImport} />
+		</label>
+		<button type="button" class="btn btn-primary" onclick={openCreate}>+ Tambah WP</button>
+	</div>
+</div>
+
+{#if noticeMsg}
+	<div role="status" style="padding: 10px 14px; border-radius: var(--radius-card); background: var(--pill-positive-bg); color: var(--pill-positive-ink); margin-bottom: var(--gap); font-size: 13px;">
+		{noticeMsg}
+	</div>
+{/if}
+
+{#if errorMsg}
+	<div role="alert" style="padding: 10px 14px; border-radius: var(--radius-card); background: var(--pill-negative-bg); color: var(--pill-negative-ink); margin-bottom: var(--gap); font-size: 13px;">
+		{errorMsg}
+	</div>
+{/if}
+
+<div class="scope-bar">
+	<form
+		onsubmit={(e) => { e.preventDefault(); pageNum = 1; loadData(); }}
+		style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;"
+	>
+		<input
+			type="search"
+			class="control-input"
+			style="width: min(300px, 100%);"
+			placeholder="Cari NPWP/NIK, nama WP, kabupaten..."
+			bind:value={search}
+		/>
+		<select class="control-select" bind:value={sectionFilter} onchange={() => { pageNum = 1; loadData(); }}>
+			<option value="">Semua Seksi</option>
+			<option value="UNASSIGNED">Belum di-assign</option>
+			{#each pengawasanSections as sec (sec.id)}
+				<option value={String(sec.id)}>{sec.name}</option>
+			{/each}
+		</select>
+		<button type="submit" class="btn">Cari</button>
+	</form>
+	<span class="scope-spacer"></span>
+	<span class="stamp num">{formatInt(total)} WP terdaftar</span>
+</div>
+
+<section class="panel">
+	{#if loading}
+		<div class="empty-box">Memuat data Wajib Pajak…</div>
+	{:else if items.length === 0}
+		<div class="empty-box">
+			Belum ada data Wajib Pajak. Impor langsung file Excel/CSV DJP (kolom:
+			<code class="mono-id">NPWP, NPWP16, NOMOR_IDENTITAS_AKTA, NAMA_WP, ALAMAT, KELURAHAN, KECAMATAN, KOTA, STATUS_WP, JENIS_WP, NIP_AR, NAMA_AR</code>).
+		</div>
+	{:else}
+		<div class="table-wrap">
+			<table class="data-table">
+				<thead>
+					<tr>
+						<th style="width: 36px;">
+							<input
+								type="checkbox"
+								checked={items.length > 0 && selectedIds.length === items.length}
+								onchange={(e) => {
+									selectedIds = e.currentTarget.checked ? items.map((w) => w.id) : [];
+								}}
+								aria-label="Pilih semua WP"
+							/>
+						</th>
+						<th>NPWP / NPWP16 / NIK</th>
+						<th>Nama Wajib Pajak</th>
+						<th>Status / Jenis</th>
+						<th>Kota / Kabupaten</th>
+						<th>Seksi &amp; AR</th>
+						<th style="text-align: right;">Tindakan</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each items as wp (wp.id)}
+						<tr>
+							<td>
+								<input
+									type="checkbox"
+									checked={selectedIds.includes(wp.id)}
+									onchange={(e) => {
+										selectedIds = e.currentTarget.checked
+											? Array.from(new Set([...selectedIds, wp.id]))
+											: selectedIds.filter((id) => id !== wp.id);
+									}}
+									aria-label="Pilih {wp.nama_wp}"
+								/>
+							</td>
+							<td class="mono-id" style="font-weight: 500;">
+								{wp.npwp_nik}
+								{#if wp.npwp16 && wp.npwp16 !== wp.npwp_nik}
+									<span class="cell-sub mono-id">16: {wp.npwp16}</span>
+								{/if}
+								{#if wp.nik && wp.nik !== wp.npwp_nik && wp.nik !== wp.npwp16}
+									<span class="cell-sub mono-id">NIK: {wp.nik}</span>
+								{/if}
+							</td>
+							<td>
+								<span style="font-weight: 500;">{wp.nama_wp}</span>
+								{#if wp.alamat || wp.kelurahan || wp.kecamatan}
+									<span class="cell-sub">{[wp.alamat, wp.kelurahan, wp.kecamatan].filter(Boolean).join(', ')}</span>
+								{/if}
+							</td>
+							<td>
+								{#if wp.status_wp}
+									<span class={wp.status_wp.toUpperCase() === 'NORMAL' ? 'pill pos' : 'pill warn'}>{wp.status_wp}</span>
+								{/if}
+								{#if wp.jenis_wp}
+									<span class="cell-sub">{wp.jenis_wp}</span>
+								{/if}
+							</td>
+							<td>{wp.kabupaten ?? '—'}</td>
+							<td>
+								{#if wp.assigned_section_name}
+									<span>{wp.assigned_section_name}</span>
+								{:else}
+									<span class="pill warn">Belum ada seksi</span>
+								{/if}
+								{#if wp.assigned_ar_name}
+									<span class="cell-sub">AR: {wp.assigned_ar_name}{wp.nip_ar_raw ? ` (${wp.nip_ar_raw})` : ''}</span>
+								{/if}
+							</td>
+							<td style="text-align: right; white-space: nowrap;">
+								<button type="button" class="btn-link" style="margin-right: 12px;" onclick={() => openEdit(wp)}>Ubah / Assign</button>
+								<button type="button" class="btn-link" style="color: var(--negative);" onclick={() => handleDelete(wp)}>Hapus</button>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>
+
+{#if showModal}
+	<div class="modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) showModal = false; }}>
+		<form class="modal-dialog" onsubmit={submitWp} style="display: grid; gap: 14px;">
+			<h2 style="font-size: 18px; font-weight: 600;">{editingWpId ? 'Ubah / Assign WP' : 'Tambah Wajib Pajak'}</h2>
+			<div class="form-field">
+				<label for="wp-npwp">NPWP (15 digit)</label>
+				<input id="wp-npwp" class="form-input mono-id" type="text" required disabled={Boolean(editingWpId)} bind:value={wNpwp} />
+			</div>
+			<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+				<div class="form-field">
+					<label for="wp-npwp16">NPWP16</label>
+					<input id="wp-npwp16" class="form-input mono-id" type="text" bind:value={wNpwp16} />
+				</div>
+				<div class="form-field">
+					<label for="wp-nik">NIK / No. Identitas Akta</label>
+					<input id="wp-nik" class="form-input mono-id" type="text" bind:value={wNik} />
+				</div>
+			</div>
+			<div class="form-field">
+				<label for="wp-nama">Nama Wajib Pajak</label>
+				<input id="wp-nama" class="form-input" type="text" required bind:value={wNama} />
+			</div>
+			<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+				<div class="form-field">
+					<label for="wp-status">STATUS_WP</label>
+					<input id="wp-status" class="form-input" type="text" placeholder="NORMAL / NON EFEKTIF" bind:value={wStatusWp} />
+				</div>
+				<div class="form-field">
+					<label for="wp-jenis">JENIS_WP</label>
+					<input id="wp-jenis" class="form-input" type="text" placeholder="OP / BADAN" bind:value={wJenisWp} />
+				</div>
+			</div>
+			<div class="form-field">
+				<label for="wp-alamat">Alamat (opsional)</label>
+				<input id="wp-alamat" class="form-input" type="text" bind:value={wAlamat} />
+			</div>
+			<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+				<div class="form-field">
+					<label for="wp-kel">Kelurahan</label>
+					<input id="wp-kel" class="form-input" type="text" bind:value={wKel} />
+				</div>
+				<div class="form-field">
+					<label for="wp-kec">Kecamatan</label>
+					<input id="wp-kec" class="form-input" type="text" bind:value={wKec} />
+				</div>
+			</div>
+			<div class="form-field">
+				<label for="wp-kab">Kabupaten</label>
+				<select id="wp-kab" class="form-input" bind:value={wKab}>
+					<option value="">— Pilih —</option>
+					<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
+					<option value="Kab. Kotabaru">Kab. Kotabaru</option>
+				</select>
+			</div>
+			<div class="form-field">
+				<label for="wp-sec">Seksi Pengawasan</label>
+				<select
+					id="wp-sec"
+					class="form-input"
+					value={wSectionId ?? ''}
+					onchange={(e) => {
+						const v = (e.currentTarget as HTMLSelectElement).value;
+						wSectionId = v === '' ? null : Number(v);
+						const ar = arList.find((a) => a.id === wArId);
+						if (!wSectionId || ar?.section_id !== wSectionId) wArId = null;
+					}}
+				>
+					<option value="">— Belum di-assign —</option>
+					{#each pengawasanSections as sec (sec.id)}
+						<option value={sec.id}>{sec.name}</option>
+					{/each}
+				</select>
+			</div>
+			<div class="form-field">
+				<label for="wp-ar">Account Representative (AR)</label>
+				<select
+					id="wp-ar"
+					class="form-input"
+					disabled={!wSectionId}
+					value={wArId ?? ''}
+					onchange={(e) => {
+						const v = (e.currentTarget as HTMLSelectElement).value;
+						wArId = v === '' ? null : Number(v);
+					}}
+				>
+					<option value="">
+						{#if !wSectionId}
+							— Pilih Seksi Pengawasan dulu —
+						{:else if modalArOptions.length === 0}
+							— Tidak ada AR di seksi ini —
+						{:else}
+							— Belum ditentukan —
+						{/if}
+					</option>
+					{#each modalArOptions as ar (ar.id)}
+						<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
+					{/each}
+				</select>
+			</div>
+			<div style="display: flex; justify-content: flex-end; gap: 8px;">
+				<button type="button" class="btn" onclick={() => (showModal = false)}>Batal</button>
+				<button type="submit" class="btn btn-primary">Simpan WP</button>
+			</div>
+		</form>
+	</div>
+{/if}
+
+{#if showBulk}
+	<div class="modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) showBulk = false; }}>
+		<form class="modal-dialog" onsubmit={submitBulkAssign} style="display: grid; gap: 14px;">
+			<h2 style="font-size: 18px; font-weight: 600;">Assign {selectedIds.length} Wajib Pajak</h2>
+			<div class="form-field">
+				<label for="bwp-sec">Seksi Pengawasan</label>
+				<select
+					id="bwp-sec"
+					class="form-input"
+					value={bulkSectionId ?? ''}
+					onchange={(e) => {
+						const v = (e.currentTarget as HTMLSelectElement).value;
+						bulkSectionId = v === '' ? null : Number(v);
+						const ar = arList.find((a) => a.id === bulkArId);
+						if (!bulkSectionId || ar?.section_id !== bulkSectionId) bulkArId = null;
+					}}
+				>
+					<option value="">— Lepas penugasan —</option>
+					{#each pengawasanSections as sec (sec.id)}
+						<option value={sec.id}>{sec.name}</option>
+					{/each}
+				</select>
+			</div>
+			<div class="form-field">
+				<label for="bwp-ar">AR tujuan</label>
+				<select
+					id="bwp-ar"
+					class="form-input"
+					disabled={!bulkSectionId}
+					value={bulkArId ?? ''}
+					onchange={(e) => {
+						const v = (e.currentTarget as HTMLSelectElement).value;
+						bulkArId = v === '' ? null : Number(v);
+					}}
+				>
+					<option value="">
+						{#if !bulkSectionId}
+							— Pilih Seksi Pengawasan dulu —
+						{:else if bulkArOptions.length === 0}
+							— Tidak ada AR di seksi ini —
+						{:else}
+							— Kosongkan AR —
+						{/if}
+					</option>
+					{#each bulkArOptions as ar (ar.id)}
+						<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
+					{/each}
+				</select>
+			</div>
+			<div style="display: flex; justify-content: flex-end; gap: 8px;">
+				<button type="button" class="btn" onclick={() => (showBulk = false)}>Batal</button>
+				<button type="submit" class="btn btn-primary">Simpan assign</button>
+			</div>
+		</form>
+	</div>
+{/if}

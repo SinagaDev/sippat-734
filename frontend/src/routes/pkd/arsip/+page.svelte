@@ -5,7 +5,7 @@
 	import { readSections, detailUrl } from '$lib/dashboard';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
-	import { formatBytes, formatDateTimeID, formatIDR, formatInt, MONTH_SHORT_ID, monthLabel } from '$lib/format';
+	import { formatBytes, formatDateTimeID, formatIDR, formatInt, MONTH_NAMES_ID, MONTH_SHORT_ID, monthLabel } from '$lib/format';
 	import type { ReportBatch } from '$lib/types';
 
 	let search = $state('');
@@ -13,6 +13,14 @@
 	let exportYear = $state(new Date().getFullYear());
 	let exportMonths = $state<number[]>([]);
 	let feedback = $state('');
+	let errorMsg = $state('');
+
+	let editingBatch = $state<ReportBatch | null>(null);
+	let editPpatId = $state<number | ''>('');
+	let editMonth = $state(1);
+	let editYear = $state(new Date().getFullYear());
+	let editSaving = $state(false);
+	let deleteTarget = $state<ReportBatch | null>(null);
 
 	const periodText = $derived.by(() => {
 		if (!exportMonths.length || exportMonths.length === 12) return `YTD ${exportYear}`;
@@ -47,6 +55,49 @@
 		}
 	}
 
+	function openEditBatch(b: ReportBatch) {
+		errorMsg = '';
+		editingBatch = b;
+		editPpatId = b.ppat_id ?? '';
+		editMonth = b.period_month;
+		editYear = b.period_year;
+	}
+
+	async function handleSaveBatchEdit(e: SubmitEvent) {
+		e.preventDefault();
+		if (!editingBatch) return;
+		editSaving = true;
+		errorMsg = '';
+		try {
+			await appService.updateBatch(editingBatch.id, {
+				ppat_id: editPpatId ? Number(editPpatId) : undefined,
+				period_year: Number(editYear),
+				period_month: Number(editMonth)
+			});
+			feedback = `Batch #${editingBatch.id} berhasil diperbarui.`;
+			editingBatch = null;
+			setTimeout(() => (feedback = ''), 4000);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal memperbarui batch.';
+		} finally {
+			editSaving = false;
+		}
+	}
+
+	async function handleConfirmDeleteBatch() {
+		if (!deleteTarget) return;
+		errorMsg = '';
+		try {
+			const id = deleteTarget.id;
+			await appService.deleteBatch(id);
+			feedback = `Batch #${id} berhasil dihapus permanen beserta seluruh transaksi terkait.`;
+			deleteTarget = null;
+			setTimeout(() => (feedback = ''), 4500);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menghapus batch.';
+		}
+	}
+
 	async function copyHash(hash: string) {
 		if (navigator.clipboard) {
 			await navigator.clipboard.writeText(hash).catch(() => null);
@@ -63,7 +114,7 @@
 <div class="title-row">
 	<div>
 		<h1>Arsip laporan PPAT</h1>
-		<p class="title-sub">Unduh berkas Excel asli dan periksa checksum SHA-256.</p>
+		<p class="title-sub">Kelola berkas Excel asli, lampiran PDF scan surat, edit metadata, dan hapus laporan kiriman Pelayanan.</p>
 	</div>
 	<div class="title-actions">
 		<PeriodRangePicker
@@ -122,6 +173,15 @@
 	</div>
 {/if}
 
+{#if errorMsg}
+	<div
+		role="alert"
+		style="padding: 10px 14px; border-radius: var(--radius-card); background: var(--pill-negative-bg); color: var(--pill-negative-ink); margin-bottom: var(--gap); font-size: 13px;"
+	>
+		{errorMsg}
+	</div>
+{/if}
+
 <div class="scope-bar">
 	<input
 		type="search"
@@ -146,10 +206,10 @@
 			<table class="data-table">
 				<thead>
 					<tr>
-						<th>ID & Waktu Unggah</th>
-						<th>PPAT & Seksi Naungan</th>
+						<th>ID &amp; Waktu Unggah</th>
+						<th>PPAT &amp; Seksi Naungan</th>
 						<th>Periode</th>
-						<th>Berkas Asli & SHA-256</th>
+						<th>Berkas Asli &amp; PDF Surat</th>
 						<th class="num-col">Akta</th>
 						<th class="num-col">Nilai Pengalihan</th>
 						<th>Status</th>
@@ -176,7 +236,7 @@
 								<span style="display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{b.original_filename} ({formatBytes(b.file_size_bytes)})">
 									{b.original_filename} ({formatBytes(b.file_size_bytes)})
 								</span>
-								<span class="cell-sub">
+								<span class="cell-sub" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
 									<button
 										type="button"
 										class="btn-link mono-id"
@@ -184,8 +244,20 @@
 										onclick={() => copyHash(b.file_sha256)}
 										title="Klik untuk salin SHA-256 penuh"
 									>
-										SHA-256: {b.file_sha256.slice(0, 14)}… (salin)
+										SHA: {b.file_sha256.slice(0, 10)}…
 									</button>
+									{#if b.letter_pdf_filename && appService.isLiveApi}
+										<a
+											href={appService.letterPdfUrl(b.id)}
+											target="_blank"
+											rel="noopener"
+											class="pill pos"
+											style="text-decoration: none;"
+											title="Buka scan surat PDF: {b.letter_pdf_filename}"
+										>
+											PDF Surat ↗
+										</a>
+									{/if}
 								</span>
 							</td>
 							<td class="num-col">{formatInt(b.total_rows)}</td>
@@ -194,9 +266,49 @@
 								<span class="pill pos">Tersimpan</span>
 							</td>
 							<td style="text-align: right; white-space: nowrap;">
-								<button type="button" class="btn" onclick={() => handleRawDownload(b)}>
-									Unduh Excel asli
-								</button>
+								<div style="display: inline-flex; gap: 6px; align-items: center;">
+									<button
+										type="button"
+										class="btn"
+										style="width: 36px; height: 32px; padding: 0; justify-content: center; background: #ecfdf3; border-color: #b7ebd0; color: #15803d;"
+										onclick={() => handleRawDownload(b)}
+										title="Unduh Excel asli ({b.original_filename})"
+										aria-label="Unduh Excel asli {b.original_filename}"
+									>
+										<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+											<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="#ecfdf3" stroke="#15803d" stroke-width="1.6" stroke-linejoin="round" />
+											<path d="M14 2v6h6" fill="none" stroke="#15803d" stroke-width="1.6" stroke-linejoin="round" />
+											<rect x="5" y="13" width="14" height="6.5" rx="1.2" fill="#15803d" />
+											<text x="12" y="18.2" text-anchor="middle" fill="#ffffff" font-size="5.6" font-weight="700" font-family="sans-serif">XLS</text>
+										</svg>
+									</button>
+									{#if appService.isLiveApi}
+										{#if b.letter_pdf_filename}
+											<a
+												href={appService.letterPdfUrl(b.id)}
+												target="_blank"
+												rel="noopener"
+												class="btn"
+												style="width: 36px; height: 32px; padding: 0; justify-content: center; background: #fef2f2; border-color: #f9c6c6; color: #b91c1c;"
+												title="Unduh / buka PDF surat ({b.letter_pdf_filename})"
+												aria-label="Unduh PDF surat {b.letter_pdf_filename}"
+											>
+												<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+													<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6" stroke-linejoin="round" />
+													<path d="M14 2v6h6" fill="none" stroke="#b91c1c" stroke-width="1.6" stroke-linejoin="round" />
+													<rect x="5" y="13" width="14" height="6.5" rx="1.2" fill="#b91c1c" />
+													<text x="12" y="18.2" text-anchor="middle" fill="#ffffff" font-size="5.6" font-weight="700" font-family="sans-serif">PDF</text>
+												</svg>
+											</a>
+										{/if}
+										<button type="button" class="btn" style="height: 32px; padding: 0 10px; font-size: 12px;" onclick={() => openEditBatch(b)}>
+											Edit
+										</button>
+										<button type="button" class="btn btn-danger" style="height: 32px; padding: 0 10px; font-size: 12px;" onclick={() => (deleteTarget = b)}>
+											Hapus
+										</button>
+									{/if}
+								</div>
 							</td>
 						</tr>
 					{/each}
@@ -205,3 +317,75 @@
 		</div>
 	{/if}
 </section>
+
+{#if editingBatch}
+	<div
+		class="modal-backdrop"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Edit batch laporan"
+		tabindex="-1"
+		onclick={(e) => { if (e.target === e.currentTarget) editingBatch = null; }}
+		onkeydown={(e) => { if (e.key === 'Escape') editingBatch = null; }}
+	>
+		<form class="modal-dialog" style="width: min(460px, 100%);" onsubmit={handleSaveBatchEdit}>
+			<div class="panel-header">
+				<h2 style="font-size: 18px;">Edit batch #{editingBatch.id}</h2>
+				<button type="button" class="btn" onclick={() => (editingBatch = null)}>Tutup</button>
+			</div>
+			<div style="display: grid; gap: 12px;">
+				<div class="form-field">
+					<label for="eb-ppat">PPAT / Notaris</label>
+					<select id="eb-ppat" class="control-select" style="width: 100%; height: 40px;" bind:value={editPpatId}>
+						{#each appService.db.ppats as p (p.id)}
+							<option value={p.id}>{p.nama_notaris} ({p.nik_notaris})</option>
+						{/each}
+					</select>
+				</div>
+				<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+					<div class="form-field">
+						<label for="eb-month">Bulan Laporan</label>
+						<select id="eb-month" class="control-select" style="width: 100%; height: 40px;" bind:value={editMonth}>
+							{#each MONTH_NAMES_ID as mName, i (mName)}
+								<option value={i + 1}>{mName}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="form-field">
+						<label for="eb-year">Tahun Laporan</label>
+						<input id="eb-year" class="form-input num" type="number" min="2000" max="2100" required bind:value={editYear} />
+					</div>
+				</div>
+			</div>
+			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+				<button type="button" class="btn" onclick={() => (editingBatch = null)}>Batal</button>
+				<button type="submit" class="btn btn-primary" disabled={editSaving}>
+					{editSaving ? 'Menyimpan…' : 'Simpan perubahan'}
+				</button>
+			</div>
+		</form>
+	</div>
+{/if}
+
+{#if deleteTarget}
+	<div
+		class="modal-backdrop"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Konfirmasi hapus batch"
+		tabindex="-1"
+		onclick={(e) => { if (e.target === e.currentTarget) deleteTarget = null; }}
+		onkeydown={(e) => { if (e.key === 'Escape') deleteTarget = null; }}
+	>
+		<div class="modal-dialog" style="width: min(440px, 100%);">
+			<h2 style="font-size: 18px; margin-bottom: 8px;">Hapus batch #{deleteTarget.id}?</h2>
+			<p style="font-size: 14px; color: var(--muted); margin-bottom: 16px;">
+				Laporan <strong>{deleteTarget.nama_notaris}</strong> ({monthLabel(deleteTarget.period_month)} {deleteTarget.period_year}, {formatInt(deleteTarget.total_rows)} akta) serta file Excel/PDF akan dihapus permanen.
+			</p>
+			<div style="display: flex; justify-content: flex-end; gap: 8px;">
+				<button type="button" class="btn" onclick={() => (deleteTarget = null)}>Batal</button>
+				<button type="button" class="btn btn-danger" onclick={handleConfirmDeleteBatch}>Ya, hapus permanen</button>
+			</div>
+		</div>
+	</div>
+{/if}

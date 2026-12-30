@@ -6,7 +6,9 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .excel_engine import resolve_template_config
 from .models import (
+    ARMaster,
     AuditLog,
     MappingTemplate,
     PPATAssignmentHistory,
@@ -15,6 +17,7 @@ from .models import (
     ReportBatch,
     Section,
     User,
+    WPMaster,
 )
 
 
@@ -55,6 +58,7 @@ def serialize_user(u: User) -> dict[str, Any]:
 
 
 def serialize_template(tpl: MappingTemplate) -> dict[str, Any]:
+    fields, aliases = resolve_template_config(tpl.column_map_json)
     return {
         "id": tpl.id,
         "name": tpl.name,
@@ -64,9 +68,48 @@ def serialize_template(tpl: MappingTemplate) -> dict[str, Any]:
         "pph_rate_pct": float(tpl.pph_rate_pct),
         "pph_tolerance_pct": float(tpl.pph_tolerance_pct),
         "ntpn_exempt_codes": list(tpl.ntpn_exempt_codes_json or []),
-        "aliases": dict(tpl.column_map_json or {}),
+        "aliases": aliases,
+        "fields": fields,
         "updated_by_name": tpl.updater.full_name if tpl.updater else "System",
         "updated_at": _iso(tpl.updated_at) or "",
+    }
+
+
+def serialize_ar(ar: ARMaster) -> dict[str, Any]:
+    return {
+        "id": ar.id,
+        "nip": ar.nip,
+        "nama": ar.nama,
+        "section_id": ar.section_id,
+        "section_name": ar.section.name if ar.section else None,
+        "user_id": ar.user_id,
+        "user_username": ar.user.username if ar.user else None,
+        "user_full_name": ar.user.full_name if ar.user else None,
+        "is_active": ar.is_active,
+        "updated_at": _iso(ar.updated_at) or "",
+    }
+
+
+def serialize_wp(wp: WPMaster) -> dict[str, Any]:
+    return {
+        "id": wp.id,
+        "npwp_nik": wp.npwp_nik,
+        "npwp16": wp.npwp16,
+        "nik": wp.nik,
+        "nama_wp": wp.nama_wp,
+        "alamat": wp.alamat,
+        "kelurahan": wp.kelurahan,
+        "kecamatan": wp.kecamatan,
+        "kabupaten": wp.kabupaten,
+        "status_wp": wp.status_wp,
+        "jenis_wp": wp.jenis_wp,
+        "nip_ar_raw": wp.nip_ar_raw,
+        "nama_ar_raw": wp.nama_ar_raw,
+        "assigned_section_id": wp.assigned_section_id,
+        "assigned_section_name": wp.assigned_section.name if wp.assigned_section else None,
+        "assigned_ar_id": wp.assigned_ar_id,
+        "assigned_ar_name": wp.assigned_ar.nama if wp.assigned_ar else wp.nama_ar_raw,
+        "updated_at": _iso(wp.updated_at) or "",
     }
 
 
@@ -115,8 +158,11 @@ def serialize_ppats_with_metrics(db: Session, ppats: list[PPATMaster]) -> list[d
                 "nik_notaris": p.nik_notaris,
                 "nama_notaris": p.nama_notaris,
                 "wilayah_kerja": p.wilayah_kerja,
+                "kabupaten": p.kabupaten,
                 "assigned_section_id": p.assigned_section_id,
                 "assigned_section_name": p.assigned_section.name if p.assigned_section else None,
+                "assigned_ar_id": p.assigned_ar_id,
+                "assigned_ar_name": p.assigned_ar.nama if p.assigned_ar else None,
                 "status": p.status,
                 "auto_created": p.auto_created,
                 "active_batches_count": b_count,
@@ -165,6 +211,9 @@ def serialize_batch(b: ReportBatch, compact: bool = False) -> dict[str, Any]:
         "original_filename": b.original_filename,
         "file_size_bytes": b.file_size_bytes,
         "file_sha256": b.file_sha256,
+        "letter_pdf_filename": b.letter_pdf_filename,
+        "letter_pdf_size_bytes": b.letter_pdf_size_bytes,
+        "letter_pdf_sha256": b.letter_pdf_sha256,
         "status": b.status,
         "mapping_mode": b.mapping_mode,
         "sheet_name": b.sheet_name,
@@ -220,6 +269,7 @@ def serialize_transaction(t: PPATTransaction) -> dict[str, Any]:
         "pembeli_desa_kel": t.pembeli_desa_kel,
         "pembeli_kec": t.pembeli_kec,
         "objek_alamat": t.objek_alamat,
+        "jenis_nomor_hak": t.jenis_nomor_hak,
         "objek_desa_kel": t.objek_desa_kel,
         "objek_kec": t.objek_kec,
         "luas_tanah_m2": float(t.luas_tanah_m2),

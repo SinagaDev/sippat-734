@@ -63,19 +63,20 @@ CANONICAL_FIELDS: list[dict[str, Any]] = [
     {"key": "pembeli_alamat", "petunjuk_no": "(16)", "default_col": 11, "label": "Pembeli > Alamat", "required": False},
     {"key": "pembeli_desa_kel", "petunjuk_no": "(17)", "default_col": 12, "label": "Pembeli > Desa/Kel", "required": False},
     {"key": "pembeli_kec", "petunjuk_no": "(18)", "default_col": 13, "label": "Pembeli > Kecamatan", "required": False},
-    {"key": "objek_alamat", "petunjuk_no": "(19)", "default_col": 14, "label": "Alamat tanah/bangunan", "required": False},
-    {"key": "objek_desa_kel", "petunjuk_no": "(20)", "default_col": 15, "label": "Desa/Kel tanah/bangunan", "required": False},
-    {"key": "objek_kec", "petunjuk_no": "(21)", "default_col": 16, "label": "Kecamatan tanah/bangunan", "required": False},
-    {"key": "luas_tanah_m2", "petunjuk_no": "(22)", "default_col": 17, "label": "Luas > Tanah (m²)", "required": False},
-    {"key": "luas_bangunan_m2", "petunjuk_no": "(23)", "default_col": 18, "label": "Luas > Bangunan (m²)", "required": False},
-    {"key": "nop", "petunjuk_no": "(24)", "default_col": 19, "label": "NOP", "required": False},
-    {"key": "njop_tanah", "petunjuk_no": "(25)", "default_col": 20, "label": "NJOP > Tanah (Rp)", "required": False},
-    {"key": "njop_bangunan", "petunjuk_no": "(26)", "default_col": 21, "label": "NJOP > Bangunan (Rp)", "required": False},
-    {"key": "nilai_pengalihan", "petunjuk_no": "(27)", "default_col": 22, "label": "Nilai pengalihan (Rp)", "required": True},
-    {"key": "ntpn", "petunjuk_no": "(28)", "default_col": 23, "label": "Bukti setoran > NTPN", "required": False},
-    {"key": "tgl_penyetoran", "petunjuk_no": "(29)", "default_col": 24, "label": "Bukti setoran > Tgl setor", "required": False},
-    {"key": "jumlah_setoran", "petunjuk_no": "(30)", "default_col": 25, "label": "Bukti setoran > Jumlah (Rp)", "required": False},
-    {"key": "keterangan", "petunjuk_no": "(31)", "default_col": 26, "label": "Keterangan", "required": False},
+    {"key": "jenis_nomor_hak", "petunjuk_no": "(19)", "default_col": 14, "label": "Jenis dan Nomor Hak", "required": False},
+    {"key": "objek_alamat", "petunjuk_no": "(20)", "default_col": 15, "label": "Alamat tanah/bangunan", "required": False},
+    {"key": "objek_desa_kel", "petunjuk_no": "(21)", "default_col": 16, "label": "Desa/Kel tanah/bangunan", "required": False},
+    {"key": "objek_kec", "petunjuk_no": "(22)", "default_col": 17, "label": "Kecamatan tanah/bangunan", "required": False},
+    {"key": "luas_tanah_m2", "petunjuk_no": "(23)", "default_col": 18, "label": "Luas > Tanah (m²)", "required": False},
+    {"key": "luas_bangunan_m2", "petunjuk_no": "(24)", "default_col": 19, "label": "Luas > Bangunan (m²)", "required": False},
+    {"key": "nop", "petunjuk_no": "(25)", "default_col": 20, "label": "NOP", "required": False},
+    {"key": "njop_tanah", "petunjuk_no": "(26)", "default_col": 21, "label": "NJOP > Tanah (Rp)", "required": False},
+    {"key": "njop_bangunan", "petunjuk_no": "(27)", "default_col": 22, "label": "NJOP > Bangunan (Rp)", "required": False},
+    {"key": "nilai_pengalihan", "petunjuk_no": "(28)", "default_col": 23, "label": "Nilai pengalihan (Rp)", "required": True},
+    {"key": "ntpn", "petunjuk_no": "(29)", "default_col": 24, "label": "Bukti setoran > NTPN", "required": False},
+    {"key": "tgl_penyetoran", "petunjuk_no": "(30)", "default_col": 25, "label": "Bukti setoran > Tgl setor", "required": False},
+    {"key": "jumlah_setoran", "petunjuk_no": "(31)", "default_col": 26, "label": "Bukti setoran > Jumlah (Rp)", "required": False},
+    {"key": "keterangan", "petunjuk_no": "(32)", "default_col": 27, "label": "Keterangan", "required": False},
 ]
 
 DEFAULT_ALIASES: dict[str, list[str]] = {
@@ -93,19 +94,20 @@ DEFAULT_ALIASES: dict[str, list[str]] = {
     "pembeli_alamat": ["identitas pembeli alamat", "alamat pembeli", "(16)"],
     "pembeli_desa_kel": ["identitas pembeli desa/kel", "desa pembeli", "(17)"],
     "pembeli_kec": ["identitas pembeli kec", "kecamatan pembeli", "(18)"],
-    "objek_alamat": ["alamat tanah/bangunan", "letak tanah dan bangunan", "alamat objek", "(19)"],
-    "objek_desa_kel": ["desa/kel tanah bangunan", "desa objek", "kelurahan tanah", "(20)"],
-    "objek_kec": ["kec tanah bangunan", "kecamatan tanah bangunan", "kecamatan objek", "(21)"],
-    "luas_tanah_m2": ["luas tanah", "luas tanah m2", "(22)"],
-    "luas_bangunan_m2": ["luas bangunan", "luas bangunan m2", "(23)"],
-    "nop": ["nop", "nomor objek pajak", "(24)"],
-    "njop_tanah": ["njop tanah", "(25)"],
-    "njop_bangunan": ["njop bangunan", "(26)"],
-    "nilai_pengalihan": ["nilai pengalihan", "harga transaksi", "nilai transaksi", "(27)"],
-    "ntpn": ["bukti penyetoran ntpn", "ntpn", "nomor transaksi penerimaan negara", "(28)"],
-    "tgl_penyetoran": ["bukti penyetoran tgl penyetoran", "tgl penyetoran", "tanggal setor", "(29)"],
-    "jumlah_setoran": ["bukti penyetoran jumlah", "jumlah setoran", "pph dibayar", "(30)"],
-    "keterangan": ["ket", "keterangan", "(31)"],
+    "jenis_nomor_hak": ["jenis dan nomor hak", "jenis & nomor hak", "jenis nomor hak", "nomor hak", "jenis hak", "(19)"],
+    "objek_alamat": ["alamat tanah/bangunan", "letak tanah dan bangunan", "alamat objek", "(20)"],
+    "objek_desa_kel": ["desa/kel tanah bangunan", "desa objek", "kelurahan tanah", "(21)"],
+    "objek_kec": ["kec tanah bangunan", "kecamatan tanah bangunan", "kecamatan objek", "(22)"],
+    "luas_tanah_m2": ["luas tanah", "luas tanah m2", "(23)"],
+    "luas_bangunan_m2": ["luas bangunan", "luas bangunan m2", "(24)"],
+    "nop": ["nop", "nomor objek pajak", "(25)"],
+    "njop_tanah": ["njop tanah", "(26)"],
+    "njop_bangunan": ["njop bangunan", "(27)"],
+    "nilai_pengalihan": ["nilai pengalihan", "harga transaksi", "nilai transaksi", "(28)"],
+    "ntpn": ["bukti penyetoran ntpn", "ntpn", "nomor transaksi penerimaan negara", "(29)"],
+    "tgl_penyetoran": ["bukti penyetoran tgl penyetoran", "tgl penyetoran", "tanggal setor", "(30)"],
+    "jumlah_setoran": ["bukti penyetoran jumlah", "jumlah setoran", "pph dibayar", "(31)"],
+    "keterangan": ["ket", "keterangan", "(32)"],
 }
 
 JENIS_TRANSAKSI_LABELS: dict[str, str] = {
@@ -363,21 +365,98 @@ def detect_metadata(grid: list[list[Any]]) -> tuple[str, str, int, int]:
     return nama, nik, month or now.month, year or now.year
 
 
+TEMPLATES_FIELDS_KEY = "__fields__"
+
+
+def resolve_template_config(column_map_json: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """Return ordered field definitions + clean alias dict from MappingTemplate.column_map_json."""
+    raw = dict(column_map_json or {})
+    stored_fields = raw.get(TEMPLATES_FIELDS_KEY)
+    aliases: dict[str, list[str]] = {
+        k: list(v) if isinstance(v, list) else []
+        for k, v in raw.items()
+        if k != TEMPLATES_FIELDS_KEY
+    }
+    canonical_keys = {f["key"] for f in CANONICAL_FIELDS}
+    if isinstance(stored_fields, list) and stored_fields:
+        fields: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for idx, item in enumerate(stored_fields):
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key") or "").strip()
+            if not key or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            label = str(item.get("label") or key).strip() or key
+            petunjuk_no = str(item.get("petunjuk_no") or f"({idx + 5})").strip() or f"({idx + 5})"
+            item_aliases = item.get("aliases")
+            if isinstance(item_aliases, list):
+                clean_aliases = [str(a).strip() for a in item_aliases if str(a).strip()]
+            else:
+                clean_aliases = list(aliases.get(key, DEFAULT_ALIASES.get(key, [label.lower()])))
+            aliases[key] = clean_aliases
+            fields.append(
+                {
+                    "key": key,
+                    "petunjuk_no": petunjuk_no,
+                    "default_col": int(item.get("default_col", idx)) if item.get("default_col") is not None else idx,
+                    "label": label,
+                    "required": bool(item.get("required", False)),
+                    "aliases": clean_aliases,
+                    "is_custom": bool(item.get("is_custom", key not in canonical_keys)),
+                }
+            )
+        if fields:
+            return fields, aliases
+
+    # Default PMK 261/PMK.03/2016 ordered fields
+    fields = []
+    for idx, spec in enumerate(CANONICAL_FIELDS):
+        key = spec["key"]
+        clean_aliases = list(aliases.get(key, DEFAULT_ALIASES.get(key, [spec["label"].lower()])))
+        aliases[key] = clean_aliases
+        fields.append(
+            {
+                "key": key,
+                "petunjuk_no": spec["petunjuk_no"],
+                "default_col": idx,
+                "label": spec["label"],
+                "required": bool(spec["required"]),
+                "aliases": clean_aliases,
+                "is_custom": False,
+            }
+        )
+    return fields, aliases
+
+
 def detect_columns_and_start(
     grid: list[list[Any]],
     aliases: dict[str, list[str]],
     default_data_start_row: int = 8,
+    fields: list[dict[str, Any]] | None = None,
 ) -> tuple[int, str, list[dict[str, Any]], list[dict[str, Any]]]:
+    active_fields = fields if fields else CANONICAL_FIELDS
     row5 = grid[4] if len(grid) > 4 else []
     row6 = grid[5] if len(grid) > 5 else []
     row7 = grid[6] if len(grid) > 6 else []
 
-    is_standard = (
-        len(row7) > 26
-        and str(row7[0] or "").strip() == "(5)"
-        and str(row7[1] or "").strip() == "(6)"
-        and str(row7[26] or "").strip() == "(31)"
+    is_standard_exact = bool(active_fields) and all(
+        int(spec.get("default_col", i)) < len(row7)
+        and str(row7[int(spec.get("default_col", i))] or "").strip() == str(spec.get("petunjuk_no") or "").strip()
+        for i, spec in enumerate(active_fields)
+        if str(spec.get("petunjuk_no") or "").strip()
     )
+    col14_hdr = f"{row5[14] if len(row5) > 14 else ''} {row6[14] if len(row6) > 14 else ''}".upper()
+    is_legacy_27 = (
+        not is_standard_exact
+        and [f["key"] for f in active_fields] == [f["key"] for f in CANONICAL_FIELDS]
+        and len(row7) >= 27
+        and (len(row7) == 27 or not str(row7[27] or "").strip())
+        and [str(row7[c] or "").strip() for c in range(27)] == [f"({i})" for i in range(5, 32)]
+        and "HAK" not in col14_hdr
+    )
+    is_standard = is_standard_exact or is_legacy_27
 
     cfg_start = max(2, int(default_data_start_row or 8))
     header_top_idx, header_sub_idx = 4, 5
@@ -428,10 +507,43 @@ def detect_columns_and_start(
     mappings: list[dict[str, Any]] = []
     all_exact = is_standard
 
-    for spec in CANONICAL_FIELDS:
+    for idx, spec in enumerate(active_fields):
         key = spec["key"]
-        def_col = spec["default_col"]
-        if is_standard and str(row7[def_col] or "").strip() == spec["petunjuk_no"]:
+        def_col = int(spec.get("default_col", idx))
+        if is_legacy_27:
+            if key == "jenis_nomor_hak":
+                mappings.append(
+                    {
+                        "canonical_key": key,
+                        "petunjuk_no": spec["petunjuk_no"],
+                        "label": spec["label"],
+                        "required": spec["required"],
+                        "excel_col_index": None,
+                        "excel_col_letter": None,
+                        "excel_header_raw": None,
+                        "confidence": 0,
+                        "match_mode": "UNMAPPED",
+                    }
+                )
+                continue
+            leg_col = def_col if def_col < 14 else def_col - 1
+            avail = next((a for a in available_columns if a["col_index"] == leg_col), None)
+            used_cols.add(leg_col)
+            mappings.append(
+                {
+                    "canonical_key": key,
+                    "petunjuk_no": f"({leg_col + 5})",
+                    "label": spec["label"],
+                    "required": spec["required"],
+                    "excel_col_index": leg_col,
+                    "excel_col_letter": get_column_letter(leg_col + 1),
+                    "excel_header_raw": avail["header_text"] if avail else spec["label"],
+                    "confidence": 100,
+                    "match_mode": "EXACT",
+                }
+            )
+            continue
+        if is_standard_exact and def_col < len(row7) and str(row7[def_col] or "").strip() == spec["petunjuk_no"]:
             avail = next((a for a in available_columns if a["col_index"] == def_col), None)
             used_cols.add(def_col)
             mappings.append(
@@ -553,6 +665,11 @@ def extract_rows_with_mapping(
 
     def _cell(row: list[Any], key: str) -> Any:
         idx = col_of.get(key)
+        if idx is None and key == "jenis_nomor_hak":
+            for mk, midx in col_of.items():
+                if "hak" in mk.lower():
+                    idx = midx
+                    break
         if idx is None or idx >= len(row):
             return None
         return row[idx]
@@ -654,6 +771,7 @@ def extract_rows_with_mapping(
                 "pembeli_desa_kel": _str_or_none("pembeli_desa_kel"),
                 "pembeli_kec": _str_or_none("pembeli_kec"),
                 "objek_alamat": _str_or_none("objek_alamat"),
+                "jenis_nomor_hak": _str_or_none("jenis_nomor_hak"),
                 "objek_desa_kel": _str_or_none("objek_desa_kel"),
                 "objek_kec": _str_or_none("objek_kec"),
                 "luas_tanah_m2": parse_number_id(_cell(row, "luas_tanah_m2")) or 0.0,
@@ -699,12 +817,13 @@ def parse_workbook_bytes(
     pph_tolerance_pct: float,
     ntpn_exempt_codes: list[str],
     default_data_start_row: int = 8,
+    fields: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     guard_excel_zip_bomb(data)
     sheet_name, grid = load_resolved_grid(data, preferred_sheet)
     nama, nik, month, year = detect_metadata(grid)
     data_start_row, mapping_mode, mappings, available_cols = detect_columns_and_start(
-        grid, aliases, default_data_start_row=default_data_start_row
+        grid, aliases, default_data_start_row=default_data_start_row, fields=fields
     )
     txs, issues = extract_rows_with_mapping(
         grid=grid,
@@ -758,8 +877,9 @@ def _populate_pmk_sheet(
     period_month: int | None,
     period_year: int,
     rows: list[dict[str, Any]],
+    period_label: str | None = None,
 ) -> None:
-    """Populate a worksheet with the exact PMK 261/PMK.03/2016 Format layout (columns A..AA)."""
+    """Populate a worksheet with PMK 261/PMK.03/2016 layout including JENIS DAN NOMOR HAK (columns A..AB)."""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
     thin = Side(style="thin", color="8FA3BD")
@@ -778,7 +898,7 @@ def _populate_pmk_sheet(
     fill_cyan = PatternFill("solid", fgColor="00B0F0")
     fill_num_hdr = PatternFill("solid", fgColor="2E75B5")
 
-    bulan_text = month_label(period_month) if period_month else "Semua Bulan"
+    bulan_text = period_label or (month_label(period_month) if period_month else "Semua Bulan")
     ws.append(["NAMA NOTARIS", None, nama_notaris])
     ws.append(["NIK NOTARIS", None, str(nik_notaris)])
     ws.append(["BULAN LAPORAN", None, bulan_text, None, "TAHUN LAPORAN", period_year])
@@ -787,6 +907,7 @@ def _populate_pmk_sheet(
         "NO.", "AKTA", None, "JENIS TRANSAKSI",
         "IDENTITAS PENJUAL", None, None, None, None,
         "IDENTITAS PEMBELI", None, None, None, None,
+        "JENIS DAN NOMOR HAK",
         "ALAMAT TANAH/BANGUNAN", "DESA/KEL TANAH BANGUNAN", "KEC TANAH BANGUNAN",
         "LUAS", None, "NOP", "NJOP", None, "NILAI PENGALIHAN",
         "BUKTI PENYETORAN", None, None, "KET",
@@ -795,16 +916,17 @@ def _populate_pmk_sheet(
         None, "NO. AKTA", "TGL AKTA", None,
         "NAMA", "NPWP/NIK", "ALAMAT", "DESA/KEL", "KEC",
         "NAMA", "NPWP/NIK", "ALAMAT", "DESA/KEL", "KEC",
+        None,
         None, None, None, "TANAH", "BANGUNAN", None,
         "TANAH", "BANGUNAN", None, "NTPN", "TGL PENYETORAN", "JUMLAH", None,
     ])
-    ws.append([f"({i})" for i in range(5, 32)])
+    ws.append([f"({i})" for i in range(5, 33)])
 
     merges = [
         "A1:B1", "C1:F1", "A2:B2", "C2:F2", "A3:B3", "C3:D3",
         "A5:A6", "B5:C5", "D5:D6", "E5:I5", "J5:N5",
-        "O5:O6", "P5:P6", "Q5:Q6", "R5:S5", "T5:T6",
-        "U5:V5", "W5:W6", "X5:Z5", "AA5:AA6",
+        "O5:O6", "P5:P6", "Q5:Q6", "R5:R6", "S5:T5", "U5:U6",
+        "V5:W5", "X5:X6", "Y5:AA5", "AB5:AB6",
     ]
     for rng in merges:
         ws.merge_cells(rng)
@@ -820,14 +942,14 @@ def _populate_pmk_sheet(
     ws["C2"].number_format = "@"
 
     # Style header rows 5..6 matching exact template color blocks
-    for c_idx in range(1, 28):
+    for c_idx in range(1, 29):
         if c_idx <= 4:
             hdr_fill = fill_blue_light
         elif c_idx <= 9:
             hdr_fill = fill_orange
         elif c_idx <= 14:
             hdr_fill = fill_green
-        elif c_idx <= 19:
+        elif c_idx <= 20:
             hdr_fill = fill_yellow
         else:
             hdr_fill = fill_cyan
@@ -838,8 +960,8 @@ def _populate_pmk_sheet(
             cell.alignment = center
             cell.border = border
 
-    # Style column index row 7: (5)..(31)
-    for c_idx in range(1, 28):
+    # Style column index row 7: (5)..(32)
+    for c_idx in range(1, 29):
         cell = ws.cell(row=7, column=c_idx)
         cell.fill = fill_num_hdr
         cell.font = font_num_hdr
@@ -850,9 +972,9 @@ def _populate_pmk_sheet(
     ws.row_dimensions[6].height = 24
     ws.row_dimensions[7].height = 18
 
-    text_cols = {2, 6, 11, 20, 24}  # NO. AKTA, NPWP/NIK penjual & pembeli, NOP, NTPN
-    num_cols = {18, 19, 21, 22, 23, 26}  # LUAS, NJOP, NILAI PENGALIHAN, JUMLAH
-    date_cols = {3, 25}  # TGL AKTA, TGL PENYETORAN
+    text_cols = {2, 6, 11, 15, 21, 25}  # NO. AKTA, NPWP/NIK penjual & pembeli, JENIS & NO HAK, NOP, NTPN
+    num_cols = {19, 20, 22, 23, 24, 27}  # LUAS, NJOP, NILAI PENGALIHAN, JUMLAH
+    date_cols = {3, 26}  # TGL AKTA, TGL PENYETORAN
 
     for idx, r in enumerate(rows, start=1):
         row_vals = [
@@ -870,6 +992,7 @@ def _populate_pmk_sheet(
             sanitize_spreadsheet_text(r["pembeli_alamat"] or ""),
             sanitize_spreadsheet_text(r["pembeli_desa_kel"] or ""),
             sanitize_spreadsheet_text(r["pembeli_kec"] or ""),
+            sanitize_spreadsheet_text(r.get("jenis_nomor_hak") or ""),
             sanitize_spreadsheet_text(r["objek_alamat"] or ""),
             sanitize_spreadsheet_text(r["objek_desa_kel"] or ""),
             sanitize_spreadsheet_text(r["objek_kec"] or ""),
@@ -886,7 +1009,7 @@ def _populate_pmk_sheet(
         ]
         ws.append(row_vals)
         excel_row = 7 + idx
-        for c_idx in range(1, 28):
+        for c_idx in range(1, 29):
             cell = ws.cell(row=excel_row, column=c_idx)
             cell.font = font_data
             cell.border = border
@@ -909,14 +1032,14 @@ def _populate_pmk_sheet(
         "A": 6, "B": 16, "C": 13, "D": 18,
         "E": 24, "F": 20, "G": 28, "H": 16, "I": 16,
         "J": 24, "K": 20, "L": 28, "M": 16, "N": 16,
-        "O": 28, "P": 16, "Q": 16, "R": 12, "S": 12,
-        "T": 24, "U": 16, "V": 16, "W": 18, "X": 20, "Y": 15, "Z": 16, "AA": 24,
+        "O": 24, "P": 28, "Q": 16, "R": 16, "S": 12, "T": 12,
+        "U": 24, "V": 16, "W": 16, "X": 18, "Y": 20, "Z": 15, "AA": 16, "AB": 24,
     }
     for col_letter, width in widths.items():
         ws.column_dimensions[col_letter].width = width
 
     ws.freeze_panes = "A8"
-    ws.auto_filter.ref = "A7:AA7"
+    ws.auto_filter.ref = "A7:AB7"
 
 
 def build_raw_excel_bytes(
@@ -940,25 +1063,31 @@ def build_ppat_sheets_excel_bytes(
     sheets: list[dict[str, Any]],
     period_month: int | None,
     period_year: int,
+    period_label: str | None = None,
 ) -> bytes:
     """Generate multi-sheet PMK 261/PMK.03/2016 workbook split into one sheet per PPAT."""
     wb = openpyxl.Workbook()
     if not sheets:
         ws = wb.active
         ws.title = "Format"
-        _populate_pmk_sheet(ws, "-", "-", period_month, period_year, [])
+        _populate_pmk_sheet(ws, "-", "-", period_month, period_year, [], period_label=period_label)
     else:
         used_titles: set[str] = set()
         for idx, item in enumerate(sheets):
             ws = wb.active if idx == 0 else wb.create_sheet()
-            ws.title = make_excel_sheet_title(str(item.get("nama_notaris") or "PPAT"), used_titles)
+            raw_title = str(item.get("sheet_title") or item.get("nama_notaris") or "PPAT")
+            ws.title = make_excel_sheet_title(raw_title, used_titles)
+            sheet_month = item.get("period_month", period_month)
+            sheet_year = item.get("period_year", period_year)
+            sheet_lbl = item.get("period_label", period_label)
             _populate_pmk_sheet(
                 ws=ws,
                 nama_notaris=str(item.get("nama_notaris") or "-"),
                 nik_notaris=str(item.get("nik_notaris") or "-"),
-                period_month=period_month,
-                period_year=period_year,
+                period_month=sheet_month,
+                period_year=sheet_year,
                 rows=list(item.get("rows") or []),
+                period_label=sheet_lbl,
             )
     buf = io.BytesIO()
     wb.save(buf)

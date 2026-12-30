@@ -235,6 +235,30 @@
 
 				<div class="nav-group-label">Pengaturan</div>
 				<a
+					href="/pkd/ar"
+					class="nav-link"
+					aria-current={pathname === '/pkd/ar' || pathname.startsWith('/pkd/ar/') ? 'page' : undefined}
+				>
+					<span class="nav-link-main">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+							<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm14 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+						<span>Master File AR</span>
+					</span>
+				</a>
+				<a
+					href="/pkd/wp"
+					class="nav-link"
+					aria-current={pathname.startsWith('/pkd/wp') ? 'page' : undefined}
+				>
+					<span class="nav-link-main">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+							<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm11-2h4m-2-2v4" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+						<span>Master File WP</span>
+					</span>
+				</a>
+				<a
 					href="/pkd/pengguna"
 					class="nav-link"
 					aria-current={pathname.startsWith('/pkd/pengguna') ? 'page' : undefined}
@@ -243,7 +267,7 @@
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
 							<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L14.8 3h-5.6l-.4 3a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 3h5.6l.4-3a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1Z" stroke-linecap="round" stroke-linejoin="round" />
 						</svg>
-						<span>Seksi dan pegawai</span>
+						<span>Akun</span>
 					</span>
 				</a>
 				<a

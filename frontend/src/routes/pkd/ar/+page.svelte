@@ -1,0 +1,336 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { appService } from '$lib/api/store.svelte';
+	import { formatInt } from '$lib/format';
+	import type { ARRecord } from '$lib/types';
+
+	let arList = $state<ARRecord[]>([]);
+	let search = $state('');
+	let sectionFilter = $state('');
+	let statusFilter = $state('');
+	let loading = $state(false);
+	let noticeMsg = $state('');
+	let errorMsg = $state('');
+
+	// Create/Edit modal state
+	let showModal = $state(false);
+	let editingArId = $state<number | undefined>(undefined);
+	let arNama = $state('');
+	let arNip = $state('');
+	let arSectionId = $state<number | null>(null);
+	let arUserId = $state<number | null>(null);
+	let arActive = $state(true);
+
+	const pengawasanSections = $derived(
+		appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN' && s.is_active)
+	);
+
+	const filtered = $derived.by(() => {
+		const q = search.trim().toLowerCase();
+		return arList.filter((ar) => {
+			if (sectionFilter === 'NONE' && ar.section_id !== null) return false;
+			if (sectionFilter && sectionFilter !== 'NONE' && String(ar.section_id ?? '') !== sectionFilter) return false;
+			if (statusFilter === 'ACTIVE' && !ar.is_active) return false;
+			if (statusFilter === 'INACTIVE' && ar.is_active) return false;
+			if (q) {
+				const hay = `${ar.id} ${ar.nama} ${ar.nip ?? ''} ${ar.section_name ?? ''} ${ar.user_username ?? ''}`.toLowerCase();
+				if (!hay.includes(q)) return false;
+			}
+			return true;
+		});
+	});
+
+	async function loadData() {
+		if (!appService.isLiveApi) return;
+		loading = true;
+		try {
+			arList = await appService.fetchArList();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal memuat Master File AR.';
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(() => {
+		loadData();
+	});
+
+	function openCreate() {
+		errorMsg = '';
+		editingArId = undefined;
+		arNama = '';
+		arNip = '';
+		arSectionId = pengawasanSections[0]?.id ?? null;
+		arUserId = null;
+		arActive = true;
+		showModal = true;
+	}
+
+	function openEdit(ar: ARRecord) {
+		errorMsg = '';
+		editingArId = ar.id;
+		arNama = ar.nama;
+		arNip = ar.nip ?? '';
+		arSectionId = ar.section_id;
+		arUserId = ar.user_id ?? null;
+		arActive = ar.is_active;
+		showModal = true;
+	}
+
+	async function submitAr(e: SubmitEvent) {
+		e.preventDefault();
+		errorMsg = '';
+		try {
+			await appService.saveAr({
+				id: editingArId,
+				nama: arNama,
+				nip: arNip || null,
+				section_id: arSectionId,
+				user_id: arUserId,
+				is_active: arActive
+			});
+			showModal = false;
+			noticeMsg = editingArId ? 'Data AR berhasil diperbarui.' : 'Master AR baru berhasil ditambahkan.';
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menyimpan data AR.';
+		}
+	}
+
+	async function handleDelete(ar: ARRecord) {
+		if (!confirm(`Hapus AR "${ar.nama}"? Relasi AR pada PPAT/WP terkait akan dikosongkan.`)) return;
+		errorMsg = '';
+		try {
+			await appService.deleteAr(ar.id);
+			noticeMsg = `AR "${ar.nama}" berhasil dihapus.`;
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menghapus AR.';
+		}
+	}
+
+	async function handleImport(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		errorMsg = '';
+		try {
+			const res = await appService.importArFile(file);
+			const skipNote = res.skipped ? `, ${res.skipped} dilewati` : '';
+			noticeMsg = `Impor selesai: ${res.created} AR baru, ${res.updated} diperbarui${skipNote}.`;
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengimpor file AR.';
+		}
+	}
+
+	function downloadTemplateCsv() {
+		const csv = [
+			'nip,nama,section_code,username,is_active',
+			'199104122015021001,"Budi Hartono, S.E.",PENGAWASAN_1,pengawasan1,true',
+			'199308192016122003,"Sari Puspita, A.Md.Pjk.",PENGAWASAN_2,,true'
+		].join('\n');
+		const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = 'Template_Master_AR.csv';
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+</script>
+
+<svelte:head>
+	<title>Master File AR — SIPPAT 734</title>
+</svelte:head>
+
+<div class="title-row">
+	<div>
+		<h1>Master File AR</h1>
+		<p class="title-sub">
+			Kelola data Account Representative (ID, Nama, Seksi, NIP, dan tautan akun user opsional). Bisa impor CSV / Excel dan edit langsung.
+		</p>
+	</div>
+	<div class="title-actions">
+		<button type="button" class="btn" onclick={downloadTemplateCsv}>
+			Template CSV
+		</button>
+		<label class="btn" style="cursor: pointer;">
+			Impor CSV / Excel
+			<input type="file" accept=".csv,.xlsx,.xlsm" style="display: none;" onchange={handleImport} />
+		</label>
+		<button type="button" class="btn btn-primary" onclick={openCreate}>+ Tambah AR</button>
+	</div>
+</div>
+
+{#if noticeMsg}
+	<div role="status" style="padding: 10px 14px; border-radius: var(--radius-card); background: var(--pill-positive-bg); color: var(--pill-positive-ink); margin-bottom: var(--gap); font-size: 13px;">
+		{noticeMsg}
+	</div>
+{/if}
+
+{#if errorMsg}
+	<div role="alert" style="padding: 10px 14px; border-radius: var(--radius-card); background: var(--pill-negative-bg); color: var(--pill-negative-ink); margin-bottom: var(--gap); font-size: 13px;">
+		{errorMsg}
+	</div>
+{/if}
+
+<div class="scope-bar">
+	<input
+		type="search"
+		class="control-input"
+		style="width: min(300px, 100%);"
+		placeholder="Cari nama, NIP, seksi, atau akun user..."
+		bind:value={search}
+		aria-label="Cari Master AR"
+	/>
+	<select class="control-select" aria-label="Filter seksi" bind:value={sectionFilter}>
+		<option value="">Semua Seksi</option>
+		<option value="NONE">Belum ada seksi</option>
+		{#each pengawasanSections as sec (sec.id)}
+			<option value={String(sec.id)}>{sec.name}</option>
+		{/each}
+	</select>
+	<select class="control-select" aria-label="Filter status" bind:value={statusFilter}>
+		<option value="">Semua Status</option>
+		<option value="ACTIVE">Aktif</option>
+		<option value="INACTIVE">Nonaktif</option>
+	</select>
+	<span class="scope-spacer"></span>
+	<span class="stamp num">{formatInt(filtered.length)} dari {formatInt(arList.length)} AR</span>
+</div>
+
+<section class="panel">
+	{#if loading}
+		<div class="empty-box">Memuat data Account Representative…</div>
+	{:else if filtered.length === 0}
+		<div class="empty-box">
+			Belum ada data AR yang cocok. Klik <strong>+ Tambah AR</strong> atau impor CSV / Excel dengan header:
+			<code class="mono-id">nip, nama, section_code, username, is_active</code>.
+		</div>
+	{:else}
+		<div class="table-wrap">
+			<table class="data-table">
+				<thead>
+					<tr>
+						<th style="width: 68px;">ID</th>
+						<th>Nama AR</th>
+						<th>Seksi</th>
+						<th>NIP</th>
+						<th>Akun User</th>
+						<th>Status</th>
+						<th style="text-align: right;">Tindakan</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each filtered as ar (ar.id)}
+						<tr>
+							<td class="mono-id" style="color: var(--muted);">#{ar.id}</td>
+							<td style="font-weight: 500;">{ar.nama}</td>
+							<td>{ar.section_name ?? '—'}</td>
+							<td class="mono-id">{ar.nip ?? '—'}</td>
+							<td>
+								{#if ar.user_username}
+									<span class="mono-id" style="font-weight: 500;">{ar.user_username}</span>
+									{#if ar.user_full_name && ar.user_full_name !== ar.nama}
+										<span class="cell-sub">{ar.user_full_name}</span>
+									{/if}
+								{:else}
+									<span style="color: var(--muted);">Belum tertaut</span>
+								{/if}
+							</td>
+							<td>
+								{#if ar.is_active}
+									<span class="pill pos">Aktif</span>
+								{:else}
+									<span class="pill">Nonaktif</span>
+								{/if}
+							</td>
+							<td style="text-align: right; white-space: nowrap;">
+								<button type="button" class="btn-link" style="margin-right: 12px;" onclick={() => openEdit(ar)}>Edit</button>
+								<button type="button" class="btn-link" style="color: var(--negative);" onclick={() => handleDelete(ar)}>Hapus</button>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>
+
+{#if showModal}
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => { if (e.target === e.currentTarget) showModal = false; }}
+	>
+		<form class="modal-dialog" onsubmit={submitAr} style="display: grid; gap: 14px;">
+			<h2 style="font-size: 18px; font-weight: 600;">
+				{editingArId ? `Edit Data AR (#${editingArId})` : 'Tambah Account Representative (AR)'}
+			</h2>
+			{#if errorMsg}
+				<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px;">
+					{errorMsg}
+				</div>
+			{/if}
+			<div class="form-field">
+				<label for="mar-nama">Nama lengkap AR</label>
+				<input id="mar-nama" class="form-input" type="text" required bind:value={arNama} />
+			</div>
+			<div class="form-field">
+				<label for="mar-nip">NIP (opsional)</label>
+				<input id="mar-nip" class="form-input mono-id" type="text" bind:value={arNip} />
+			</div>
+			<div class="form-field">
+				<label for="mar-sec">Seksi Pengawasan</label>
+				<select
+					id="mar-sec"
+					class="form-input"
+					value={arSectionId ?? ''}
+					onchange={(e) => {
+						const v = (e.currentTarget as HTMLSelectElement).value;
+						arSectionId = v === '' ? null : Number(v);
+					}}
+				>
+					<option value="">— Pilih seksi —</option>
+					{#each pengawasanSections as sec (sec.id)}
+						<option value={sec.id}>{sec.name} ({sec.code})</option>
+					{/each}
+				</select>
+			</div>
+			<div class="form-field">
+				<label for="mar-user">Tautkan ke akun user (opsional)</label>
+				<select
+					id="mar-user"
+					class="form-input"
+					value={arUserId ?? ''}
+					onchange={(e) => {
+						const v = (e.currentTarget as HTMLSelectElement).value;
+						arUserId = v === '' ? null : Number(v);
+						const u = appService.db.users.find((x) => x.id === arUserId);
+						if (u) {
+							if (!arNama.trim()) arNama = u.full_name;
+							if (!arNip.trim() && u.nip) arNip = u.nip;
+							if (u.section_id) arSectionId = u.section_id;
+						}
+					}}
+				>
+					<option value="">— Belum punya akun / tidak ditautkan —</option>
+					{#each appService.db.users as u (u.id)}
+						<option value={u.id}>{u.username} — {u.full_name} ({u.role})</option>
+					{/each}
+				</select>
+			</div>
+			<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
+				<input type="checkbox" bind:checked={arActive} />
+				<span>AR aktif</span>
+			</label>
+			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+				<button type="button" class="btn" onclick={() => (showModal = false)}>Batal</button>
+				<button type="submit" class="btn btn-primary">Simpan AR</button>
+			</div>
+		</form>
+	</div>
+{/if}

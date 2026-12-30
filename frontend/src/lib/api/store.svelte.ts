@@ -14,6 +14,7 @@ import {
 import { colIndexToLetter, MONTH_SHORT_ID, monthLabel, periodLabel } from '$lib/format';
 import { createInitialSeedDatabase, type SeedDatabase } from '$lib/seed-data';
 import type {
+	ARRecord,
 	AuditLogEntry,
 	BreakdownItem,
 	CanonicalFieldKey,
@@ -33,7 +34,8 @@ import type {
 	SectionKey,
 	TransactionListResponse,
 	UserAccount,
-	UserRole
+	UserRole,
+	WPRecord
 } from '$lib/types';
 
 const STORAGE_KEY_DB = 'sippat734_db_v1';
@@ -499,7 +501,7 @@ class AppService {
 			nama_notaris?: string;
 			period_month?: number;
 			period_year?: number;
-			column_overrides?: Partial<Record<CanonicalFieldKey, number | null>>;
+			column_overrides?: Record<string, number | null>;
 		}
 	): Promise<{ batch: ReportBatch; previewRows: StagingExtras['transactions'] }> {
 		this.requireAuth(['PELAYANAN', 'PKD']);
@@ -1058,6 +1060,173 @@ class AppService {
 		return params;
 	}
 
+	async fetchCompliance(
+		year: number,
+		sectionIds: SectionKey[] = [],
+		ppatIds: number[] = []
+	): Promise<ComplianceRow[]> {
+		if (!this.isLiveApi) {
+			return this.getComplianceMatrix(year, sectionIds).filter(
+				(r) => ppatIds.length === 0 || ppatIds.includes(r.ppat_id)
+			);
+		}
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = new URLSearchParams({ year: String(year) });
+		if (sectionIds.length) params.set('section_id', sectionIds.join(','));
+		if (ppatIds.length) params.set('ppat_ids', ppatIds.join(','));
+		return this.apiJson<ComplianceRow[]>(`/dashboard/compliance?${params.toString()}`);
+	}
+
+	async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+		return this.apiJson<T>(path, init);
+	}
+
+	letterPdfUrl(batchId: number): string {
+		return `${this.apiBase}/batches/${batchId}/letter-pdf`;
+	}
+
+	async lookupNikName(nik: string): Promise<{ found: boolean; source: 'PPAT' | 'WP' | null; nama: string | null; section_name: string | null }> {
+		if (!this.isLiveApi) return { found: false, source: null, nama: null, section_name: null };
+		this.requireAuth(['PELAYANAN', 'PKD']);
+		const params = new URLSearchParams({ nik: nik.trim() });
+		return this.apiJson(`/uploads/lookup-nik?${params.toString()}`);
+	}
+
+	async uploadLetterPdf(batchId: number, file: File): Promise<ReportBatch> {
+		this.requireAuth(['PELAYANAN', 'PKD']);
+		const form = new FormData();
+		form.append('file', file);
+		const updated = await this.apiJson<ReportBatch>(`/uploads/${batchId}/letter-pdf`, {
+			method: 'POST',
+			body: form
+		});
+		await this.hydrateFromBackend();
+		return updated;
+	}
+
+	async deleteLetterPdf(batchId: number): Promise<void> {
+		this.requireAuth(['PELAYANAN', 'PKD']);
+		await this.apiJson(`/uploads/${batchId}/letter-pdf`, { method: 'DELETE' });
+		await this.hydrateFromBackend();
+	}
+
+	async updateBatch(
+		batchId: number,
+		patch: { ppat_id?: number; period_year?: number; period_month?: number; nama_notaris?: string; nik_notaris?: string }
+	): Promise<ReportBatch> {
+		this.requireAuth(['PKD']);
+		const updated = await this.apiJson<ReportBatch>(`/batches/${batchId}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(patch)
+		});
+		await this.hydrateFromBackend();
+		return updated;
+	}
+
+	async deleteBatch(batchId: number): Promise<void> {
+		this.requireAuth(['PKD']);
+		await this.apiJson(`/batches/${batchId}`, { method: 'DELETE' });
+		await this.hydrateFromBackend();
+	}
+
+	async updateTransaction(txId: number, patch: Record<string, unknown>): Promise<PPATTransaction> {
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		return this.apiJson<PPATTransaction>(`/transactions/${txId}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(patch)
+		});
+	}
+
+	async fetchArList(): Promise<ARRecord[]> {
+		if (!this.isLiveApi) return [];
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		return this.apiJson<ARRecord[]>('/admin/ar');
+	}
+
+	async saveAr(payload: { id?: number; nip?: string | null; nama: string; section_id: number | null; user_id?: number | null; is_active: boolean }): Promise<ARRecord> {
+		this.requireAuth(['PKD']);
+		const path = payload.id ? `/admin/ar/${payload.id}` : '/admin/ar';
+		const method = payload.id ? 'PATCH' : 'POST';
+		return this.apiJson<ARRecord>(path, {
+			method,
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		});
+	}
+
+	async importArFile(file: File): Promise<{ created: number; updated: number; skipped?: number }> {
+		this.requireAuth(['PKD']);
+		const form = new FormData();
+		form.append('file', file);
+		return this.apiJson('/admin/ar/import', { method: 'POST', body: form });
+	}
+
+	async deleteAr(arId: number): Promise<void> {
+		this.requireAuth(['PKD']);
+		await this.apiJson(`/admin/ar/${arId}`, { method: 'DELETE' });
+		await this.hydrateFromBackend();
+	}
+
+	async fetchWpList(opts: { search?: string; section_id?: string; page?: number; page_size?: number } = {}): Promise<{ items: WPRecord[]; total: number; page: number; page_size: number }> {
+		if (!this.isLiveApi) return { items: [], total: 0, page: 1, page_size: 50 };
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = new URLSearchParams({
+			page: String(opts.page ?? 1),
+			page_size: String(opts.page_size ?? 50)
+		});
+		if (opts.search?.trim()) params.set('search', opts.search.trim());
+		if (opts.section_id) params.set('section_id', opts.section_id);
+		return this.apiJson(`/admin/wp?${params.toString()}`);
+	}
+
+	async saveWp(payload: {
+		id?: number;
+		npwp_nik?: string;
+		npwp16?: string | null;
+		nik?: string | null;
+		nama_wp: string;
+		alamat?: string | null;
+		kelurahan?: string | null;
+		kecamatan?: string | null;
+		kabupaten?: string | null;
+		status_wp?: string | null;
+		jenis_wp?: string | null;
+		assigned_section_id?: number | null;
+		assigned_ar_id?: number | null;
+	}): Promise<WPRecord> {
+		this.requireAuth(['PKD']);
+		const path = payload.id ? `/admin/wp/${payload.id}` : '/admin/wp';
+		const method = payload.id ? 'PATCH' : 'POST';
+		return this.apiJson<WPRecord>(path, {
+			method,
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		});
+	}
+
+	async bulkAssignWp(wp_ids: number[], assigned_section_id: number | null, assigned_ar_id: number | null): Promise<void> {
+		this.requireAuth(['PKD']);
+		await this.apiJson('/admin/wp/bulk-assign', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ wp_ids, assigned_section_id, assigned_ar_id })
+		});
+	}
+
+	async importWpFile(file: File): Promise<{ created: number; updated: number; ars_created?: number }> {
+		this.requireAuth(['PKD']);
+		const form = new FormData();
+		form.append('file', file);
+		return this.apiJson('/admin/wp/import', { method: 'POST', body: form });
+	}
+
+	async deleteWp(wpId: number): Promise<void> {
+		this.requireAuth(['PKD']);
+		await this.apiJson(`/admin/wp/${wpId}`, { method: 'DELETE' });
+	}
+
 	async fetchDashboardSummary(filter: DashboardFilter): Promise<DashboardSummary> {
 		if (!this.isLiveApi) return this.getDashboardSummary(filter);
 		this.requireAuth(['PENGAWASAN', 'PKD']);
@@ -1281,7 +1450,9 @@ class AppService {
 		nik_notaris: string;
 		nama_notaris: string;
 		wilayah_kerja: string;
+		kabupaten?: string | null;
 		assigned_section_id: number | null;
+		assigned_ar_id?: number | null;
 	}): Promise<PPATRecord> {
 		const user = this.requireAuth(['PKD']);
 		if (this.isLiveApi) {
@@ -1354,7 +1525,7 @@ class AppService {
 
 	async updatePpat(
 		ppatId: number,
-		patch: { nama_notaris?: string; wilayah_kerja?: string; status?: PPATStatus }
+		patch: { nama_notaris?: string; wilayah_kerja?: string; kabupaten?: string | null; assigned_ar_id?: number | null; status?: PPATStatus }
 	): Promise<PPATRecord> {
 		const user = this.requireAuth(['PKD']);
 		if (this.isLiveApi) {
@@ -1430,13 +1601,21 @@ class AppService {
 		return ppat;
 	}
 
-	async assignPpatsToSection(ppatIds: number[], sectionId: number | null, reason: string): Promise<void> {
+	async assignPpatsToSection(
+		ppatIds: number[],
+		sectionId: number | null,
+		reason: string,
+		opts?: { assigned_ar_id?: number | null; kabupaten?: string | null }
+	): Promise<void> {
 		const user = this.requireAuth(['PKD']);
 		if (this.isLiveApi) {
+			const body: Record<string, unknown> = { ppat_ids: ppatIds, section_id: sectionId, reason };
+			if (opts && 'assigned_ar_id' in opts) body.assigned_ar_id = opts.assigned_ar_id;
+			if (opts && 'kabupaten' in opts) body.kabupaten = opts.kabupaten;
 			await this.apiJson('/ppat/bulk-assign', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ ppat_ids: ppatIds, section_id: sectionId, reason })
+				body: JSON.stringify(body)
 			});
 			await this.hydrateFromBackend();
 			return;
@@ -1569,17 +1748,17 @@ class AppService {
 		section_id: number | null;
 		password?: string;
 		is_active: boolean;
-	}): Promise<void> {
+	}): Promise<UserAccount | undefined> {
 		this.requireAuth(['PKD']);
 		if (this.isLiveApi) {
 			const path = input.id ? `/admin/users/${input.id}` : '/admin/users';
-			await this.apiJson(path, {
+			const saved = await this.apiJson<UserAccount>(path, {
 				method: input.id ? 'PATCH' : 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(input)
 			});
 			await this.hydrateFromBackend();
-			return;
+			return saved;
 		}
 		const uname = input.username.trim().toLowerCase();
 		if (!uname || !input.full_name.trim()) {

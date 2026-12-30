@@ -52,13 +52,92 @@ class UserSaveRequest(BaseModel):
     is_active: bool = True
 
 
+class ARSaveRequest(BaseModel):
+    nip: str | None = None
+    nama: str = Field(min_length=1, max_length=150)
+    section_id: int | None = None
+    user_id: int | None = None
+    is_active: bool = True
+
+
+class WPSaveRequest(BaseModel):
+    npwp_nik: str = Field(min_length=1, max_length=32)
+    npwp16: str | None = None
+    nik: str | None = None
+    nama_wp: str = Field(min_length=1, max_length=200)
+    alamat: str | None = None
+    kelurahan: str | None = None
+    kecamatan: str | None = None
+    kabupaten: str | None = None
+    status_wp: str | None = None
+    jenis_wp: str | None = None
+    assigned_section_id: int | None = None
+    assigned_ar_id: int | None = None
+
+
+class WPUpdateRequest(BaseModel):
+    npwp16: str | None = None
+    nik: str | None = None
+    nama_wp: str | None = None
+    alamat: str | None = None
+    kelurahan: str | None = None
+    kecamatan: str | None = None
+    kabupaten: str | None = None
+    status_wp: str | None = None
+    jenis_wp: str | None = None
+    assigned_section_id: int | None = None
+    assigned_ar_id: int | None = None
+
+
+class WPBulkAssignRequest(BaseModel):
+    wp_ids: list[int]
+    assigned_section_id: int | None = None
+    assigned_ar_id: int | None = None
+
+
+class BatchUpdateRequest(BaseModel):
+    ppat_id: int | None = None
+    period_year: int | None = Field(default=None, ge=2000, le=2100)
+    period_month: int | None = Field(default=None, ge=1, le=12)
+    nama_notaris: str | None = None
+    nik_notaris: str | None = None
+
+
+class TransactionUpdateRequest(BaseModel):
+    no_akta: str | None = None
+    tgl_akta: str | None = None
+    jenis_transaksi_code: str | None = None
+    jenis_transaksi: str | None = None
+    penjual_nama: str | None = None
+    penjual_npwp_nik: str | None = None
+    pembeli_nama: str | None = None
+    pembeli_npwp_nik: str | None = None
+    jenis_nomor_hak: str | None = None
+    objek_alamat: str | None = None
+    objek_desa_kel: str | None = None
+    objek_kec: str | None = None
+    luas_tanah_m2: float | None = Field(default=None, ge=0)
+    luas_bangunan_m2: float | None = Field(default=None, ge=0)
+    nop: str | None = None
+    njop_tanah: float | None = Field(default=None, ge=0)
+    njop_bangunan: float | None = Field(default=None, ge=0)
+    nilai_pengalihan: float | None = Field(default=None, ge=0)
+    ntpn: str | None = None
+    tgl_penyetoran: str | None = None
+    jumlah_setoran: float | None = Field(default=None, ge=0)
+    keterangan: str | None = None
+
+
 class PPATOut(BaseModel):
     id: int
     nik_notaris: str
     nama_notaris: str
     wilayah_kerja: str
+    kabupaten: str | None = None
     assigned_section_id: int | None = None
     assigned_section_name: str | None = None
+    assigned_ar_id: int | None = None
+    assigned_ar_name: str | None = None
     status: PPATStatus
     auto_created: bool
     active_batches_count: int = 0
@@ -72,18 +151,24 @@ class PPATCreateRequest(BaseModel):
     nik_notaris: str
     nama_notaris: str
     wilayah_kerja: str = "Kab. Tanah Bumbu / Kotabaru"
+    kabupaten: str | None = None
     assigned_section_id: int | None = None
+    assigned_ar_id: int | None = None
 
 
 class PPATUpdateRequest(BaseModel):
     nama_notaris: str | None = None
     wilayah_kerja: str | None = None
+    kabupaten: str | None = None
+    assigned_ar_id: int | None = None
     status: PPATStatus | None = None
 
 
 class PPATAssignRequest(BaseModel):
     ppat_ids: list[int] | None = None
     section_id: int | None = None
+    assigned_ar_id: int | None = None
+    kabupaten: str | None = None
     reason: str = ""
 
 
@@ -99,6 +184,16 @@ class PPATAssignmentHistoryOut(BaseModel):
     assigned_at: str
 
 
+class MappingFieldDef(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    petunjuk_no: str = Field(min_length=1, max_length=16)
+    label: str = Field(min_length=1, max_length=120)
+    required: bool = False
+    default_col: int = Field(default=0, ge=0, le=99)
+    aliases: list[str] = Field(default_factory=list)
+    is_custom: bool = False
+
+
 class MappingTemplateOut(BaseModel):
     id: int
     name: str
@@ -109,6 +204,7 @@ class MappingTemplateOut(BaseModel):
     pph_tolerance_pct: float
     ntpn_exempt_codes: list[str]
     aliases: dict[str, list[str]]
+    fields: list[MappingFieldDef] = Field(default_factory=list)
     updated_by_name: str
     updated_at: str
 
@@ -120,6 +216,7 @@ class MappingTemplateUpdateRequest(BaseModel):
     pph_tolerance_pct: float | None = None
     ntpn_exempt_codes: list[str] | None = None
     aliases: dict[str, list[str]] | None = None
+    fields: list[MappingFieldDef] | None = None
 
 
 class UploadRemapRequest(BaseModel):
@@ -148,6 +245,9 @@ class ReportBatchOut(BaseModel):
     original_filename: str
     file_size_bytes: int
     file_sha256: str
+    letter_pdf_filename: str | None = None
+    letter_pdf_size_bytes: int | None = None
+    letter_pdf_sha256: str | None = None
     status: str
     mapping_mode: str
     sheet_name: str
@@ -200,6 +300,7 @@ class TransactionOut(BaseModel):
     pembeli_desa_kel: str | None = None
     pembeli_kec: str | None = None
     objek_alamat: str | None = None
+    jenis_nomor_hak: str | None = None
     objek_desa_kel: str | None = None
     objek_kec: str | None = None
     luas_tanah_m2: float

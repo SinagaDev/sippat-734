@@ -12,6 +12,9 @@
 	import type { CanonicalFieldKey, PPATTransaction, ReportBatch } from '$lib/types';
 
 	let fileInput = $state<HTMLInputElement | null>(null);
+	let pdfInput = $state<HTMLInputElement | null>(null);
+	let pendingPdfFile = $state<File | null>(null);
+	let pdfDragOver = $state(false);
 	let dragOver = $state(false);
 	let processing = $state(false);
 	let feedbackError = $state('');
@@ -29,9 +32,38 @@
 	// Editable metadata fields in staging
 	let editNik = $state('');
 	let editNama = $state('');
+	let nikLookupHint = $state('');
+	let nikLookupSeq = 0;
 	const currentYear = new Date().getFullYear();
 	let editMonth = $state(new Date().getMonth() + 1);
 	let editYear = $state(currentYear);
+
+	async function runNikLookup(rawNik: string, overwriteName = true) {
+		if (!appService.isLiveApi) return;
+		const digits = rawNik.replace(/\D/g, '');
+		if (digits.length < 15) {
+			nikLookupHint = '';
+			return;
+		}
+		const seq = ++nikLookupSeq;
+		try {
+			const res = await appService.lookupNikName(digits);
+			if (seq !== nikLookupSeq) return;
+			if (res.found && res.nama) {
+				if (overwriteName || !editNama.trim()) {
+					editNama = res.nama;
+				}
+				nikLookupHint =
+					res.source === 'PPAT'
+						? `Terdaftar di Master PPAT${res.section_name ? ` (${res.section_name})` : ''}`
+						: `Ditemukan di Master File WP${res.section_name ? ` (${res.section_name})` : ''}`;
+			} else {
+				nikLookupHint = '';
+			}
+		} catch {
+			if (seq === nikLookupSeq) nikLookupHint = '';
+		}
+	}
 
 	const myUploads = $derived(appService.currentUser ? appService.listUploads() : []);
 	const metadataDirty = $derived(
@@ -49,6 +81,10 @@
 		editNama = b.nama_notaris;
 		editMonth = b.period_month;
 		editYear = b.period_year;
+		nikLookupHint = '';
+		if (b.nik_notaris) {
+			runNikLookup(b.nik_notaris, !b.nama_notaris?.trim());
+		}
 	}
 
 	async function processSelectedFile(file: File) {
@@ -57,15 +93,39 @@
 		processing = true;
 		try {
 			const res = await appService.previewExcelUpload(file);
-			stagingBatch = res.batch;
+			let batch = res.batch;
+			if (pendingPdfFile && appService.isLiveApi) {
+				try {
+					const updated = await appService.uploadLetterPdf(batch.id, pendingPdfFile);
+					batch = {
+						...batch,
+						letter_pdf_filename: updated.letter_pdf_filename,
+						letter_pdf_size_bytes: updated.letter_pdf_size_bytes,
+						letter_pdf_sha256: updated.letter_pdf_sha256
+					};
+					pendingPdfFile = null;
+				} catch (pdfErr) {
+					feedbackError = pdfErr instanceof Error ? pdfErr.message : 'Excel terbaca, tetapi PDF scan surat gagal diunggah.';
+				}
+			}
+			stagingBatch = batch;
 			previewRows = res.previewRows;
-			syncEditFields(res.batch);
-			activeStagingTab = res.batch.error_count > 0 ? 'issues' : 'mapping';
+			syncEditFields(batch);
+			activeStagingTab = batch.error_count > 0 ? 'issues' : 'mapping';
 		} catch (err) {
 			feedbackError = err instanceof Error ? err.message : 'Gagal membaca berkas Excel.';
 		} finally {
 			processing = false;
 		}
+	}
+
+	function handleSelectPendingPdf(file: File) {
+		feedbackError = '';
+		if (!file.name.toLowerCase().endsWith('.pdf')) {
+			feedbackError = 'Lampiran scan surat wajib berformat PDF (.pdf).';
+			return;
+		}
+		pendingPdfFile = file;
 	}
 
 	async function handleLoadBundledSample() {
@@ -104,7 +164,7 @@
 		}
 	}
 
-	async function handleRemapColumn(key: CanonicalFieldKey, rawVal: string) {
+	async function handleRemapColumn(key: string, rawVal: string) {
 		if (!stagingBatch) return;
 		const colIdx = rawVal === '' ? null : Number(rawVal);
 		try {
@@ -262,7 +322,7 @@
 	<div class="app-grid" style="margin-bottom: var(--gap);">
 		<section
 			class="panel"
-			style="grid-column: span 7; border-style: dashed; border-color: {dragOver ? 'var(--accent)' : 'var(--control)'}; background: {dragOver ? 'var(--raised)' : 'var(--surface)'}; min-height: 280px; justify-content: center; align-items: center; text-align: center; gap: 10px;"
+			style="grid-column: span 6; border-style: dashed; border-color: {dragOver ? 'var(--accent)' : 'var(--control)'}; background: {dragOver ? 'var(--raised)' : 'var(--surface)'}; min-height: 260px; justify-content: center; align-items: center; text-align: center; gap: 10px;"
 			aria-label="Area unggah berkas Excel"
 			ondragover={(e) => {
 				e.preventDefault();
@@ -271,7 +331,7 @@
 			ondragleave={() => (dragOver = false)}
 			ondrop={handleDrop}
 		>
-			<svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+			<svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true">
 				<path fill="var(--gold)" d="M5 11h17l6 6h23v29H5z" />
 				<rect x="12" y="7" width="32" height="36" rx="3" stroke="var(--accent)" stroke-width="2" fill="white" />
 				<path d="M20 14h16m-16 5h12" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
@@ -279,9 +339,9 @@
 				<path d="M28 43V30m-6 6 6-6 6 6" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" />
 			</svg>
 			<div aria-live="polite" style="font-size: 16px; font-weight: 600;">
-				{processing ? 'Memindai lembar kerja & menghitung SHA-256...' : 'Letakkan laporan Excel di sini'}
+				{processing ? 'Memindai lembar kerja & menghitung SHA-256...' : '1. Upload laporan Excel'}
 			</div>
-			<p id="upload-file-limits" style="font-size: 13px; color: var(--muted); max-width: 48ch;">
+			<p id="upload-file-limits" style="font-size: 13px; color: var(--muted); max-width: 44ch;">
 				Berkas <code class="mono-id">.xlsx</code> atau <code class="mono-id">.xlsm</code> hingga 25 MB. Makro tidak dijalankan.
 			</p>
 			<div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px;">
@@ -294,31 +354,77 @@
 			</div>
 		</section>
 
-		<section class="panel" style="grid-column: span 5;">
-			<div class="panel-header">
-				<h2>Pemeriksaan laporan</h2>
-				<span class="panel-meta">Otomatis saat unggah</span>
+		<section
+			class="panel"
+			style="grid-column: span 6; border-style: dashed; border-color: {pdfDragOver ? 'var(--accent)' : pendingPdfFile ? '#86dfb2' : 'var(--control)'}; background: {pdfDragOver ? 'var(--raised)' : pendingPdfFile ? '#ecfdf3' : 'var(--surface)'}; min-height: 260px; justify-content: center; align-items: center; text-align: center; gap: 10px;"
+			aria-label="Area unggah PDF scan surat pengantar"
+			ondragover={(e) => {
+				e.preventDefault();
+				pdfDragOver = true;
+			}}
+			ondragleave={() => (pdfDragOver = false)}
+			ondrop={(e) => {
+				e.preventDefault();
+				pdfDragOver = false;
+				const f = e.dataTransfer?.files?.[0];
+				if (f) handleSelectPendingPdf(f);
+			}}
+		>
+			<input
+				type="file"
+				accept="application/pdf,.pdf"
+				style="display: none;"
+				bind:this={pdfInput}
+				onchange={(e) => {
+					const input = e.currentTarget as HTMLInputElement;
+					const f = input.files?.[0];
+					if (f) handleSelectPendingPdf(f);
+					input.value = '';
+				}}
+			/>
+			<svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true">
+				<rect x="10" y="6" width="36" height="44" rx="4" fill="#fef2f2" stroke="#c4242a" stroke-width="2" />
+				<path d="M18 18h20M18 26h20M18 34h12" stroke="#c4242a" stroke-width="2.2" stroke-linecap="round" />
+				<rect x="14" y="39" width="28" height="10" rx="2" fill="#c4242a" />
+				<text x="28" y="47" text-anchor="middle" fill="white" font-size="7.5" font-weight="700" font-family="sans-serif">PDF</text>
+			</svg>
+			<div style="font-size: 16px; font-weight: 600;">
+				{pendingPdfFile ? 'Scan surat siap dilampirkan' : '2. Upload scan surat PDF (opsional)'}
 			</div>
-			<div style="display: grid; gap: 10px; font-size: 13px; color: var(--muted);">
-				<div style="display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);">
-					<span style="color: var(--text); font-weight: 500;">1. Arsip berkas asli</span>
-					<span>SHA-256 tersimpan untuk PKD</span>
-				</div>
-				<div style="display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);">
-					<span style="color: var(--text); font-weight: 500;">2. NIK notaris baru</span>
-					<span>Menunggu penugasan</span>
-				</div>
-				<div style="display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);">
-					<span style="color: var(--text); font-weight: 500;">3. Duplikat notaris & periode</span>
-					<span>Mengganti data lama</span>
-				</div>
-				<div style="display: flex; justify-content: space-between; gap: 12px;">
-					<span style="color: var(--text); font-weight: 500;">4. Pengecualian NTPN</span>
-					<span>{appService.template.ntpn_exempt_codes.join(', ')}</span>
-				</div>
+			{#if pendingPdfFile}
+				<p style="font-size: 13px; color: var(--positive); font-weight: 500; max-width: 44ch;">
+					{pendingPdfFile.name} ({formatBytes(pendingPdfFile.size)})
+				</p>
+			{:else}
+				<p style="font-size: 13px; color: var(--muted); max-width: 44ch;">
+					Letakkan file scan surat pengantar <code class="mono-id">.pdf</code> (maks. 20 MB). Otomatis menempel saat Excel diunggah.
+				</p>
+			{/if}
+			<div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px;">
+				<button type="button" class="btn" onclick={() => pdfInput?.click()} disabled={processing}>
+					{pendingPdfFile ? 'Ganti file PDF' : 'Pilih file PDF'}
+				</button>
+				{#if pendingPdfFile}
+					<button type="button" class="btn btn-danger" onclick={() => (pendingPdfFile = null)} disabled={processing}>
+						Hapus
+					</button>
+				{/if}
 			</div>
 		</section>
 	</div>
+
+	<section class="panel" style="margin-bottom: var(--gap);">
+		<div class="panel-header">
+			<h2>Pemeriksaan laporan otomatis</h2>
+			<span class="panel-meta">Saat Excel diunggah</span>
+		</div>
+		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; font-size: 13px; color: var(--muted);">
+			<div><strong style="color: var(--text);">1. Arsip berkas asli:</strong> SHA-256 tersimpan untuk PKD</div>
+			<div><strong style="color: var(--text);">2. NIK notaris baru:</strong> Menunggu penugasan seksi/AR</div>
+			<div><strong style="color: var(--text);">3. Duplikat notaris &amp; periode:</strong> Mengganti data lama</div>
+			<div><strong style="color: var(--text);">4. Pengecualian NTPN:</strong> {appService.template.ntpn_exempt_codes.join(', ')}</div>
+		</div>
+	</section>
 {:else}
 	<!-- STAGING PREVIEW & MAPPING WORKBENCH -->
 	{#if stagingBatch.replaces_batch_id}
@@ -398,10 +504,21 @@
 		>
 			<div class="form-field">
 				<label for="meta-nik">NIK Notaris (16 digit)</label>
-				<input id="meta-nik" class="control-input mono-id" type="text" bind:value={editNik} />
+				<input
+					id="meta-nik"
+					class="control-input mono-id"
+					type="text"
+					bind:value={editNik}
+					oninput={(e) => runNikLookup((e.currentTarget as HTMLInputElement).value, true)}
+				/>
 			</div>
 			<div class="form-field">
-				<label for="meta-nama">Nama Notaris / PPAT</label>
+				<label for="meta-nama">
+					Nama Notaris / PPAT
+					{#if nikLookupHint}
+						<span style="font-size: 11px; color: var(--positive); font-weight: 500;">· {nikLookupHint}</span>
+					{/if}
+				</label>
 				<input id="meta-nama" class="control-input" type="text" bind:value={editNama} />
 			</div>
 			<div class="form-field">
@@ -431,6 +548,51 @@
 	</section>
 
 	<section class="panel" style="margin-bottom: var(--gap);">
+		<div class="panel-header" style="justify-content: flex-start; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 0;">
+			<div>
+				<h2 style="font-size: 15px;">Lampiran scan surat pengantar (PDF, opsional)</h2>
+				<div class="panel-meta">
+					{#if stagingBatch.letter_pdf_filename}
+						Terlampir: <strong>{stagingBatch.letter_pdf_filename}</strong>
+					{:else}
+						Belum ada file PDF scan surat yang dilampirkan untuk laporan ini.
+					{/if}
+				</div>
+			</div>
+			{#if appService.isLiveApi}
+				<div style="display: flex; gap: 8px; align-items: center;">
+					{#if stagingBatch.letter_pdf_filename}
+						<a href={appService.letterPdfUrl(stagingBatch.id)} target="_blank" rel="noopener" class="btn">
+							Lihat PDF ↗
+						</a>
+					{/if}
+					<label class="btn" style="cursor: pointer;">
+						{stagingBatch.letter_pdf_filename ? 'Ganti PDF' : 'Unggah PDF'}
+						<input
+							type="file"
+							accept="application/pdf,.pdf"
+							style="display: none;"
+							onchange={async (e) => {
+								const input = e.currentTarget as HTMLInputElement;
+								const f = input.files?.[0];
+								input.value = '';
+								if (!f || !stagingBatch) return;
+								try {
+									const updated = await appService.uploadLetterPdf(stagingBatch.id, f);
+									stagingBatch = { ...stagingBatch, letter_pdf_filename: updated.letter_pdf_filename, letter_pdf_size_bytes: updated.letter_pdf_size_bytes, letter_pdf_sha256: updated.letter_pdf_sha256 };
+									appService.showToast(`PDF "${f.name}" berhasil dilampirkan.`);
+								} catch (err) {
+									feedbackError = err instanceof Error ? err.message : 'Gagal mengunggah PDF scan surat.';
+								}
+							}}
+						/>
+					</label>
+				</div>
+			{/if}
+		</div>
+	</section>
+
+	<section class="panel" style="margin-bottom: var(--gap);">
 		<div class="underline-tabs" role="tablist" aria-label="Detail peninjauan berkas">
 			<button
 				type="button"
@@ -439,7 +601,7 @@
 				aria-selected={activeStagingTab === 'mapping'}
 				onclick={() => (activeStagingTab = 'mapping')}
 			>
-				Pemetaan kolom ({stagingBatch.column_mappings.filter((c) => c.excel_col_index !== null).length}/27)
+				Pemetaan kolom ({stagingBatch.column_mappings.filter((c) => c.excel_col_index !== null).length}/{stagingBatch.column_mappings.length})
 			</button>
 			<button
 				type="button"
@@ -533,6 +695,7 @@
 							<th>No. Akta & Tanggal</th>
 							<th>Jenis</th>
 							<th>Penjual → Pembeli</th>
+							<th>Jenis &amp; No. Hak</th>
 							<th>Kecamatan Objek</th>
 							<th class="num-col">Total NJOP</th>
 							<th class="num-col">Nilai Pengalihan</th>
@@ -553,6 +716,7 @@
 									<span>{row.penjual_nama}</span>
 									<span class="cell-sub">ke {row.pembeli_nama}</span>
 								</td>
+								<td class="mono-id" style="font-size: 12px;">{row.jenis_nomor_hak ?? '—'}</td>
 								<td>{row.objek_kec ?? '—'}</td>
 								<td class="num-col">{formatIDR(row.total_njop)}</td>
 								<td class="num-col" style="font-weight: 500;">{formatIDR(row.nilai_pengalihan)}</td>
@@ -675,7 +839,36 @@
 								<span style="display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={b.original_filename}>
 									{b.original_filename}
 								</span>
-								<span class="cell-sub mono-id">{b.file_sha256.slice(0, 12)}…</span>
+								<span class="cell-sub" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+									<span class="mono-id">{b.file_sha256.slice(0, 12)}…</span>
+									{#if appService.isLiveApi}
+										{#if b.letter_pdf_filename}
+											<a href={appService.letterPdfUrl(b.id)} target="_blank" rel="noopener" class="pill pos" style="text-decoration: none;">
+												PDF Surat ↗
+											</a>
+										{/if}
+										<label class="btn-link" style="font-size: 12px; cursor: pointer;">
+											{b.letter_pdf_filename ? 'Ganti PDF' : '+ PDF surat'}
+											<input
+												type="file"
+												accept="application/pdf,.pdf"
+												style="display: none;"
+												onchange={async (e) => {
+													const input = e.currentTarget as HTMLInputElement;
+													const f = input.files?.[0];
+													input.value = '';
+													if (!f) return;
+													try {
+														await appService.uploadLetterPdf(b.id, f);
+														appService.showToast(`PDF "${f.name}" berhasil dilampirkan.`);
+													} catch (err) {
+														feedbackError = err instanceof Error ? err.message : 'Gagal mengunggah PDF scan surat.';
+													}
+												}}
+											/>
+										</label>
+									{/if}
+								</span>
 							</td>
 							<td>
 								{#if b.status === 'STAGING'}

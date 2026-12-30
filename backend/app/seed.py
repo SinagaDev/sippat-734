@@ -19,6 +19,7 @@ from .excel_engine import (
     compute_sha256,
 )
 from .models import (
+    ARMaster,
     AuditLog,
     MappingTemplate,
     PPATAssignmentHistory,
@@ -27,6 +28,7 @@ from .models import (
     ReportBatch,
     Section,
     User,
+    WPMaster,
 )
 from .security import hash_password
 
@@ -235,25 +237,47 @@ def ensure_seed_data(db: Session) -> None:
         return
     _save_generated_credentials(generated_creds)
 
+    ar_specs = [
+        ("199104122015021001", "Budi Hartono, S.E.", "PENGAWASAN_1"),
+        ("199308192016122003", "Sari Puspita, A.Md.Pjk.", "PENGAWASAN_1"),
+        ("199007252014021002", "Rizki Ramadhan, S.Ak.", "PENGAWASAN_2"),
+        ("199210042015022004", "Dian Anggraini, S.E.", "PENGAWASAN_3"),
+    ]
+    ars_by_sec: dict[str, list[ARMaster]] = {}
+    for ar_nip, ar_nama, sec_code in ar_specs:
+        ar = ARMaster(
+            nip=ar_nip,
+            nama=ar_nama,
+            section_id=sec_by_code[sec_code].id,
+            is_active=True,
+        )
+        db.add(ar)
+        ars_by_sec.setdefault(sec_code, []).append(ar)
+    db.flush()
+
     ppat_specs = [
-        ("6310011204780001", "Hj. Siti Rahmawati, S.H., M.Kn.", "Kab. Tanah Bumbu (Simpang Empat)", "PENGAWASAN_1", False),
-        ("6310022508810003", "H. Bambang Suryono, S.H., M.Kn.", "Kab. Tanah Bumbu (Batulicin)", "PENGAWASAN_1", False),
-        ("6310011906850002", "Nadia Kusumawardhani, S.H., M.Kn.", "Kab. Tanah Bumbu (Karang Bintang)", "PENGAWASAN_1", False),
-        ("6310040811790004", "Irwan Setiawan, S.H., M.Kn.", "Kab. Tanah Bumbu (Satui)", "PENGAWASAN_2", False),
-        ("6310031402830001", "Laila Nurjannah, S.H., M.Kn.", "Kab. Tanah Bumbu (Kusan Hilir)", "PENGAWASAN_2", False),
-        ("6302062209800002", "Gusti Maulana, S.H., M.Kn.", "Kab. Kotabaru (Pulau Laut Utara)", "PENGAWASAN_3", False),
-        ("6302010507840005", "Ratna Sari Dewi, S.H., M.Kn.", "Kab. Kotabaru (Kelumpang Hilir)", "PENGAWASAN_3", False),
-        ("6310063001880002", "Fajar Hidayatullah, S.H., M.Kn.", "Belum ditentukan (otomatis dari unggahan)", None, True),
+        ("6310011204780001", "Hj. Siti Rahmawati, S.H., M.Kn.", "Kab. Tanah Bumbu (Simpang Empat)", "Kab. Tanah Bumbu", "PENGAWASAN_1", False),
+        ("6310022508810003", "H. Bambang Suryono, S.H., M.Kn.", "Kab. Tanah Bumbu (Batulicin)", "Kab. Tanah Bumbu", "PENGAWASAN_1", False),
+        ("6310011906850002", "Nadia Kusumawardhani, S.H., M.Kn.", "Kab. Tanah Bumbu (Karang Bintang)", "Kab. Tanah Bumbu", "PENGAWASAN_1", False),
+        ("6310040811790004", "Irwan Setiawan, S.H., M.Kn.", "Kab. Tanah Bumbu (Satui)", "Kab. Tanah Bumbu", "PENGAWASAN_2", False),
+        ("6310031402830001", "Laila Nurjannah, S.H., M.Kn.", "Kab. Tanah Bumbu (Kusan Hilir)", "Kab. Tanah Bumbu", "PENGAWASAN_2", False),
+        ("6302062209800002", "Gusti Maulana, S.H., M.Kn.", "Kab. Kotabaru (Pulau Laut Utara)", "Kab. Kotabaru", "PENGAWASAN_3", False),
+        ("6302010507840005", "Ratna Sari Dewi, S.H., M.Kn.", "Kab. Kotabaru (Kelumpang Hilir)", "Kab. Kotabaru", "PENGAWASAN_3", False),
+        ("6310063001880002", "Fajar Hidayatullah, S.H., M.Kn.", "Belum ditentukan (otomatis dari unggahan)", None, None, True),
     ]
 
     ppats: list[PPATMaster] = []
-    for nik, nama, wilayah, sec_code, auto_created in ppat_specs:
+    for p_i, (nik, nama, wilayah, kab, sec_code, auto_created) in enumerate(ppat_specs):
         sec_id = sec_by_code[sec_code].id if sec_code else None
+        sec_ars = ars_by_sec.get(sec_code or "", [])
+        ar_id = sec_ars[p_i % len(sec_ars)].id if sec_ars else None
         p = PPATMaster(
             nik_notaris=nik,
             nama_notaris=nama,
             wilayah_kerja=wilayah,
+            kabupaten=kab,
             assigned_section_id=sec_id,
+            assigned_ar_id=ar_id,
             status="ASSIGNED" if sec_id else "UNASSIGNED",
             auto_created=auto_created,
             created_by=pel_user.id if auto_created else pkd_user.id,
@@ -366,6 +390,7 @@ def ensure_seed_data(db: Session) -> None:
                     "pembeli_alamat": f"{loc['jalan']} Blok B/{i + 3}",
                     "pembeli_desa_kel": loc["desa"],
                     "pembeli_kec": loc["kec"],
+                    "jenis_nomor_hak": f"{'SHGB' if idx % 3 == 0 else 'SHM'} No. {1000 + (idx * 17) % 8500:05d}/{loc['desa']}",
                     "objek_alamat": f"{loc['jalan']} Kav. {i + 1}",
                     "objek_desa_kel": loc["desa"],
                     "objek_kec": loc["kec"],
@@ -469,11 +494,26 @@ def ensure_seed_data(db: Session) -> None:
         (7, "PENGAWASAN_2", [11], 6),
     ]
 
+    seeded_wps: dict[str, WPMaster] = {}
     for p_idx, loc_code, months, base_cnt in schedule:
         ppat = ppats[p_idx]
         for m in months:
             cnt = base_cnt + ((m + p_idx) % 4)
-            _create_batch(ppat, loc_code, m, 2026, cnt, 1, True, None, ppat.id * 100 + m * 9)
+            b = _create_batch(ppat, loc_code, m, 2026, cnt, 1, True, None, ppat.id * 100 + m * 9)
+            if ppat.assigned_section_id:
+                b_txs = db.scalars(select(PPATTransaction).where(PPATTransaction.batch_id == b.id)).all()
+                for tx in b_txs:
+                    if tx.penjual_npwp_nik and tx.penjual_npwp_nik not in seeded_wps:
+                        wp = WPMaster(
+                            npwp_nik=tx.penjual_npwp_nik,
+                            nama_wp=tx.penjual_nama,
+                            alamat=tx.penjual_alamat,
+                            kabupaten=ppat.kabupaten or "Kab. Tanah Bumbu",
+                            assigned_section_id=ppat.assigned_section_id,
+                            assigned_ar_id=ppat.assigned_ar_id,
+                        )
+                        db.add(wp)
+                        seeded_wps[tx.penjual_npwp_nik] = wp
 
     db.add_all(
         [

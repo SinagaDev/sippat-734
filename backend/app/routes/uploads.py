@@ -4,7 +4,9 @@ import re
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from openpyxl.utils import get_column_letter
+from urllib.parse import quote
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -18,9 +20,10 @@ from ..excel_engine import (
     load_resolved_grid,
     month_label,
     parse_workbook_bytes,
+    resolve_template_config,
 )
-from ..models import MappingTemplate, PPATMaster, PPATTransaction, ReportBatch, User, utcnow
-from ..schemas import UploadRemapRequest
+from ..models import MappingTemplate, PPATMaster, PPATTransaction, ReportBatch, User, WPMaster, utcnow
+from ..schemas import BatchUpdateRequest, UploadRemapRequest
 from ..security import get_client_ip, record_audit, require_roles
 from ..seed import ensure_default_template
 from ..serializers import serialize_batch
@@ -78,7 +81,7 @@ def _remove_raw_file_if_unreferenced(db: Session, stored_path: str | None) -> No
         return
     active_refs = db.scalar(
         select(func.count(ReportBatch.id)).where(
-            ReportBatch.stored_path == stored_path,
+            (ReportBatch.stored_path == stored_path) | (ReportBatch.letter_pdf_stored_path == stored_path),
             ReportBatch.status.in_(("STAGING", "COMMITTED")),
         )
     )
@@ -112,8 +115,59 @@ def cleanup_stale_uploads(db: Session, max_staging_hours: int = 24) -> None:
             .distinct()
         ).all()
     )
-    for sp in cancelled_paths:
+    cancelled_pdfs = list(
+        db.scalars(
+            select(ReportBatch.letter_pdf_stored_path)
+            .where(ReportBatch.status == "CANCELLED", ReportBatch.letter_pdf_stored_path.is_not(None))
+            .distinct()
+        ).all()
+    )
+    for sp in [*cancelled_paths, *cancelled_pdfs]:
         _remove_raw_file_if_unreferenced(db, sp)
+
+
+@router.get("/uploads/lookup-nik")
+def lookup_nik(
+    nik: str,
+    _user: User = Depends(require_roles("PELAYANAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    """Lightweight single-NIK lookup checking PPATMaster first, then WPMaster (npwp_nik / npwp16 / nik)."""
+    cleaned = clean_tax_id(nik, pad16=False) or ""
+    if not cleaned:
+        return {"found": False, "source": None, "nama": None, "section_name": None}
+
+    ppat = db.scalar(
+        select(PPATMaster)
+        .options(joinedload(PPATMaster.assigned_section))
+        .where(PPATMaster.nik_notaris == cleaned)
+    )
+    if ppat:
+        return {
+            "found": True,
+            "source": "PPAT",
+            "nama": ppat.nama_notaris,
+            "section_name": ppat.assigned_section.name if ppat.assigned_section else None,
+        }
+
+    wp = db.scalar(
+        select(WPMaster)
+        .options(joinedload(WPMaster.assigned_section))
+        .where(
+            (WPMaster.nik == cleaned)
+            | (WPMaster.npwp16 == cleaned)
+            | (WPMaster.npwp_nik == cleaned)
+        )
+    )
+    if wp:
+        return {
+            "found": True,
+            "source": "WP",
+            "nama": wp.nama_wp,
+            "section_name": wp.assigned_section.name if wp.assigned_section else None,
+        }
+
+    return {"found": False, "source": None, "nama": None, "section_name": None}
 
 
 @router.get("/uploads")
@@ -169,15 +223,17 @@ async def preview_upload(
     data = await _read_upload_limited(file, settings.max_upload_bytes)
 
     tpl = _get_default_template(db)
+    tpl_fields, tpl_aliases = resolve_template_config(tpl.column_map_json)
     try:
         parsed = parse_workbook_bytes(
             data=data,
             preferred_sheet=tpl.sheet_name,
-            aliases=dict(tpl.column_map_json or {}),
+            aliases=tpl_aliases,
             pph_rate_pct=float(tpl.pph_rate_pct),
             pph_tolerance_pct=float(tpl.pph_tolerance_pct),
             ntpn_exempt_codes=list(tpl.ntpn_exempt_codes_json or ["APHT", "WARIS"]),
             default_data_start_row=int(tpl.data_start_row or 8),
+            fields=tpl_fields,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -449,6 +505,11 @@ def commit_upload(
         )
         replaced = len(prior_batches) > 0
         old_raw_paths = [b.stored_path for b in prior_batches if b.stored_path and b.stored_path != batch.stored_path]
+        old_pdf_paths = [
+            b.letter_pdf_stored_path
+            for b in prior_batches
+            if b.letter_pdf_stored_path and b.letter_pdf_stored_path != batch.letter_pdf_stored_path
+        ]
 
         if prior_batches:
             prior_ids = [b.id for b in prior_batches]
@@ -502,6 +563,7 @@ def commit_upload(
                         "pembeli_desa_kel": row["pembeli_desa_kel"],
                         "pembeli_kec": row["pembeli_kec"],
                         "objek_alamat": row["objek_alamat"],
+                        "jenis_nomor_hak": row.get("jenis_nomor_hak"),
                         "objek_desa_kel": row["objek_desa_kel"],
                         "objek_kec": row["objek_kec"],
                         "luas_tanah_m2": row["luas_tanah_m2"],
@@ -550,15 +612,232 @@ def commit_upload(
         )
 
     # Clean up replaced raw files from disk after successful commit
-    raw_dir = settings.raw_upload_path
-    for old_name in old_raw_paths:
-        old_file = raw_dir / old_name
-        if old_file.exists():
-            old_file.unlink(missing_ok=True)
+    for old_name in [*old_raw_paths, *old_pdf_paths]:
+        _remove_raw_file_if_unreferenced(db, old_name)
 
     full_batch = _get_batch_full(db, batch.id)
     assert full_batch is not None
     return serialize_batch(full_batch)
+
+
+@router.post("/uploads/{batch_id}/letter-pdf")
+async def upload_letter_pdf(
+    batch_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles("PELAYANAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    batch = _get_batch_full(db, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch laporan tidak ditemukan.")
+    if user.role == "PELAYANAN" and batch.uploaded_by != user.id:
+        raise HTTPException(status_code=403, detail="Tidak berwenang mengunggah PDF untuk laporan pegawai lain.")
+
+    orig_name = Path(file.filename or "surat_pengantar.pdf").name
+    if Path(orig_name).suffix.lower() != ".pdf":
+        raise HTTPException(status_code=400, detail="Lampiran scan surat wajib berformat PDF (.pdf).")
+
+    pdf_bytes = await _read_upload_limited(file, 20 * 1024 * 1024)
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Berkas bukan dokumen PDF yang valid.")
+
+    old_pdf = batch.letter_pdf_stored_path
+    stored_name = f"letter_{uuid.uuid4().hex}.pdf"
+    (settings.raw_upload_path / stored_name).write_bytes(pdf_bytes)
+    sha = compute_sha256(pdf_bytes)
+
+    batch.letter_pdf_filename = orig_name
+    batch.letter_pdf_stored_path = stored_name
+    batch.letter_pdf_size_bytes = len(pdf_bytes)
+    batch.letter_pdf_sha256 = sha
+    record_audit(
+        db,
+        user,
+        "LETTER_PDF_UPLOAD",
+        "REPORT_BATCH",
+        str(batch.id),
+        f'Unggah scan surat PDF "{orig_name}" ({len(pdf_bytes)} bytes) pada batch #{batch.id}',
+        get_client_ip(request),
+    )
+    db.commit()
+    if old_pdf and old_pdf != stored_name:
+        (settings.raw_upload_path / old_pdf).unlink(missing_ok=True)
+    full_batch = _get_batch_full(db, batch.id)
+    assert full_batch is not None
+    return serialize_batch(full_batch)
+
+
+@router.get("/batches/{batch_id}/letter-pdf")
+def download_letter_pdf(
+    batch_id: int,
+    user: User = Depends(require_roles("PELAYANAN", "PENGAWASAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    batch = _get_batch_full(db, batch_id)
+    if not batch or not batch.letter_pdf_stored_path:
+        raise HTTPException(status_code=404, detail="Lampiran PDF scan surat tidak tersedia.")
+    if user.role == "PELAYANAN" and batch.uploaded_by != user.id:
+        raise HTTPException(status_code=403, detail="Tidak berwenang mengunduh lampiran milik pegawai lain.")
+    if user.role == "PENGAWASAN" and (not batch.ppat or batch.ppat.assigned_section_id != user.section_id):
+        raise HTTPException(status_code=403, detail="Lampiran berada di luar lingkup Seksi Pengawasan Anda.")
+    pdf_path = (settings.raw_upload_path / batch.letter_pdf_stored_path).resolve()
+    if not pdf_path.is_relative_to(settings.raw_upload_path.resolve()) or not pdf_path.is_file():
+        raise HTTPException(status_code=404, detail="Berkas PDF tidak ditemukan di server.")
+    dl_name = batch.letter_pdf_filename or f"Surat_Pengantar_{batch.id}.pdf"
+    return FileResponse(
+        pdf_path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(dl_name)}"},
+    )
+
+
+@router.delete("/uploads/{batch_id}/letter-pdf")
+def delete_letter_pdf(
+    batch_id: int,
+    request: Request,
+    user: User = Depends(require_roles("PELAYANAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    batch = _get_batch_full(db, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch laporan tidak ditemukan.")
+    if user.role == "PELAYANAN" and batch.uploaded_by != user.id:
+        raise HTTPException(status_code=403, detail="Tidak berwenang menghapus lampiran milik pegawai lain.")
+    old_pdf = batch.letter_pdf_stored_path
+    old_name = batch.letter_pdf_filename or ""
+    batch.letter_pdf_filename = None
+    batch.letter_pdf_stored_path = None
+    batch.letter_pdf_size_bytes = None
+    batch.letter_pdf_sha256 = None
+    record_audit(
+        db,
+        user,
+        "LETTER_PDF_DELETE",
+        "REPORT_BATCH",
+        str(batch.id),
+        f'Hapus lampiran PDF "{old_name}" dari batch #{batch.id}',
+        get_client_ip(request),
+    )
+    db.commit()
+    if old_pdf:
+        (settings.raw_upload_path / old_pdf).unlink(missing_ok=True)
+    full_batch = _get_batch_full(db, batch.id)
+    assert full_batch is not None
+    return serialize_batch(full_batch)
+
+
+@router.patch("/batches/{batch_id}")
+def update_batch_admin(
+    batch_id: int,
+    payload: BatchUpdateRequest,
+    request: Request,
+    user: User = Depends(require_roles("PKD")),
+    db: Session = Depends(get_db),
+):
+    batch = _get_batch_full(db, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch laporan tidak ditemukan.")
+    new_ppat_id = payload.ppat_id if payload.ppat_id is not None else batch.ppat_id
+    new_year = payload.period_year if payload.period_year is not None else batch.period_year
+    new_month = payload.period_month if payload.period_month is not None else batch.period_month
+
+    if new_ppat_id is not None:
+        ppat = db.get(PPATMaster, new_ppat_id)
+        if not ppat:
+            raise HTTPException(status_code=404, detail="PPAT tujuan tidak ditemukan.")
+        conflict = db.scalar(
+            select(ReportBatch).where(
+                ReportBatch.id != batch.id,
+                ReportBatch.ppat_id == new_ppat_id,
+                ReportBatch.period_year == new_year,
+                ReportBatch.period_month == new_month,
+                ReportBatch.status == "COMMITTED",
+                ReportBatch.version_no == batch.version_no,
+            )
+        )
+        if conflict and batch.status == "COMMITTED":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Sudah ada laporan aktif untuk {ppat.nama_notaris} pada {month_label(new_month)} {new_year}.",
+            )
+        batch.ppat_id = new_ppat_id
+        batch.raw_nama_notaris = ppat.nama_notaris
+        batch.raw_nik_notaris = ppat.nik_notaris
+
+    if payload.nama_notaris is not None and payload.nama_notaris.strip():
+        batch.raw_nama_notaris = payload.nama_notaris.strip()
+    if payload.nik_notaris is not None and payload.nik_notaris.strip():
+        clean_nik = clean_tax_id(payload.nik_notaris, pad16=True) or ""
+        if not re.fullmatch(r"\d{16}", clean_nik):
+            raise HTTPException(status_code=400, detail="NIK Notaris wajib tepat 16 digit angka.")
+        batch.raw_nik_notaris = clean_nik
+
+    batch.period_year = new_year
+    batch.period_month = new_month
+
+    tx_updates: dict = {"period_year": new_year, "period_month": new_month}
+    if batch.ppat_id is not None:
+        tx_updates["ppat_id"] = batch.ppat_id
+    db.execute(update(PPATTransaction).where(PPATTransaction.batch_id == batch.id).values(**tx_updates))
+    db.flush()
+
+    # Recompute out-of-period flags after period change
+    b_rows = list(db.scalars(select(PPATTransaction).where(PPATTransaction.batch_id == batch.id)).all())
+    for r in b_rows:
+        oop = False
+        if r.tgl_akta and len(r.tgl_akta) >= 7:
+            try:
+                oop = (int(r.tgl_akta[:4]) != new_year) or (int(r.tgl_akta[5:7]) != new_month)
+            except ValueError:
+                pass
+        r.flag_out_of_period = oop
+        r.has_anomaly = bool(r.flag_below_njop or r.flag_missing_ntpn or r.flag_tax_rate_mismatch or oop)
+    batch.anomaly_out_of_period = sum(1 for r in b_rows if r.flag_out_of_period)
+    batch.warning_count = (
+        batch.anomaly_below_njop + batch.anomaly_missing_ntpn + batch.anomaly_tax_mismatch + batch.anomaly_out_of_period
+    )
+
+    record_audit(
+        db,
+        user,
+        "BATCH_EDIT",
+        "REPORT_BATCH",
+        str(batch.id),
+        f"Edit metadata batch #{batch.id}: {batch.raw_nama_notaris} ({month_label(batch.period_month)} {batch.period_year})",
+        get_client_ip(request),
+    )
+    db.commit()
+    full_batch = _get_batch_full(db, batch.id)
+    assert full_batch is not None
+    return serialize_batch(full_batch)
+
+
+@router.delete("/batches/{batch_id}")
+def delete_batch_admin(
+    batch_id: int,
+    request: Request,
+    user: User = Depends(require_roles("PKD")),
+    db: Session = Depends(get_db),
+):
+    batch = db.get(ReportBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch laporan tidak ditemukan.")
+    raw_name = batch.stored_path
+    pdf_name = batch.letter_pdf_stored_path
+    summary_text = f'Hapus permanen batch #{batch.id} "{batch.original_filename}" ({month_label(batch.period_month)} {batch.period_year}, {batch.total_rows} akta)'
+    db.execute(
+        update(ReportBatch)
+        .where(ReportBatch.replaces_batch_id == batch.id)
+        .values(replaces_batch_id=None)
+    )
+    db.execute(delete(PPATTransaction).where(PPATTransaction.batch_id == batch.id))
+    db.delete(batch)
+    record_audit(db, user, "BATCH_DELETE", "REPORT_BATCH", str(batch_id), summary_text, get_client_ip(request))
+    db.commit()
+    _remove_raw_file_if_unreferenced(db, raw_name)
+    _remove_raw_file_if_unreferenced(db, pdf_name)
+    return {"ok": True}
 
 
 @router.delete("/uploads/{batch_id}/cancel")
@@ -575,6 +854,7 @@ def cancel_upload(
         raise HTTPException(status_code=403, detail="Tidak berwenang membatalkan staging milik pegawai lain.")
     batch.status = "CANCELLED"
     stored_path = batch.stored_path
+    pdf_path = batch.letter_pdf_stored_path
     record_audit(
         db,
         user,
@@ -586,4 +866,5 @@ def cancel_upload(
     )
     db.commit()
     _remove_raw_file_if_unreferenced(db, stored_path)
+    _remove_raw_file_if_unreferenced(db, pdf_path)
     return {"ok": True}

@@ -2,8 +2,8 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appService } from '$lib/api/store.svelte';
-	import { detailUrl, readSections } from '$lib/dashboard';
-	import { periodLabel } from '$lib/format';
+	import { detailUrl, readIntList, readSections } from '$lib/dashboard';
+	import { MONTH_SHORT_ID, periodLabel } from '$lib/format';
 
 	onMount(() => {
 		if (appService.isLiveApi && appService.currentUser) {
@@ -13,12 +13,19 @@
 
 	const params = $derived(page.url.searchParams);
 	const year = $derived(Number(params.get('year')) || new Date().getFullYear());
-	const month = $derived(Number(params.get('month')) || null);
-	const ppat = $derived(Number(params.get('ppat')) || null);
+	const months = $derived(readIntList(params, 'months', 'month'));
+	const month = $derived(months.length === 1 ? months[0] : null);
+	const ppatList = $derived(readIntList(params, 'ppats', 'ppat'));
+	const ppat = $derived(ppatList.length === 1 ? ppatList[0] : null);
 	const pkd = $derived(appService.currentUser?.role === 'PKD');
 	const sections = $derived(pkd ? readSections(params) : []);
-	const rows = $derived(appService.currentUser ? appService.getComplianceMatrix(year, sections, ppat).map((row) => {
-		const reports = row.months.filter((m) => (!month || m.month === month) && m.status !== 'MISSING');
+	const periodText = $derived(
+		months.length > 1
+			? `${MONTH_SHORT_ID[Math.min(...months) - 1]}–${MONTH_SHORT_ID[Math.max(...months) - 1]} ${year}`
+			: periodLabel(month, year)
+	);
+	const rows = $derived(appService.currentUser ? appService.getComplianceMatrix(year, sections, ppat).filter((r) => !ppatList.length || ppatList.includes(r.ppat_id)).map((row) => {
+		const reports = row.months.filter((m) => (!months.length || months.includes(m.month)) && m.status !== 'MISSING');
 		return { ...row, reported: reports.length > 0, count: reports.reduce((n, m) => n + m.akta_count, 0) };
 	}) : []);
 	const reported = $derived(rows.filter((row) => row.reported).length);
@@ -31,7 +38,7 @@
 <div class="title-row">
 	<div>
 		<h1>Kepatuhan PPAT</h1>
-		<p class="title-sub">{periodLabel(month, year)} · {reported} dari {rows.length} PPAT aktif sudah melapor</p>
+		<p class="title-sub">{periodText} · {reported} dari {rows.length} PPAT aktif sudah melapor</p>
 	</div>
 	<select class="control-select" aria-label="Status pelaporan" bind:value={status}>
 		<option value="all">Semua PPAT ({rows.length})</option>

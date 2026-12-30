@@ -3,12 +3,15 @@
 	import { goto } from '$app/navigation';
 	import { detailUrl } from '$lib/dashboard';
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
+	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
 	import type {
 		BreakdownItem,
+		ComplianceRow,
 		DashboardFilter,
 		DashboardSummary,
 		MonthlyTrendPoint,
+		MultiSelectOption,
 		SectionKey
 	} from '$lib/types';
 	import type { EChartsOption } from 'echarts';
@@ -29,31 +32,52 @@
 	let selectedYear = $state(defaultYear);
 	let selectedMonths = $state<number[]>([]);
 	let selectedSection = $state<SectionKey[]>([]);
+	let selectedPpatIds = $state<number[]>([]);
 	let trendMetric = $state<'setoran' | 'nilai' | 'akta'>('setoran');
 	let sectionMetric = $state<'setoran' | 'nilai'>('setoran');
 	let exportInfo = $state('');
 
 	function capture() {
-		return { selectedYear, selectedMonths, selectedSection, trendMetric, sectionMetric };
+		return { selectedYear, selectedMonths, selectedSection, selectedPpatIds, trendMetric, sectionMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonths, selectedSection, trendMetric, sectionMetric } = value);
+			({ selectedYear, selectedMonths, selectedSection, selectedPpatIds, trendMetric, sectionMetric } = value);
 		}
 	};
+
+	const ppatOptions = $derived<MultiSelectOption<number>[]>(
+		appService.db.ppats
+			.filter(
+				(p) =>
+					p.status !== 'INACTIVE' &&
+					(selectedSection.length === 0 || selectedSection.includes(p.assigned_section_id ?? 'UNASSIGNED'))
+			)
+			.map((p) => ({
+				value: p.id,
+				label: p.nama_notaris,
+				sublabel: p.assigned_section_name ?? 'Belum ditugaskan'
+			}))
+	);
 
 	const selectedMonth = $derived(selectedMonths.length === 1 ? selectedMonths[0] : null);
 	const filter = $derived<DashboardFilter>({
 		year: selectedYear,
 		month: selectedMonth,
 		months: selectedMonths.length ? selectedMonths : undefined,
-		section_ids: selectedSection
+		section_ids: selectedSection,
+		ppat_ids: selectedPpatIds.length ? selectedPpatIds : undefined
 	});
 
+	let liveCompliance = $state<ComplianceRow[]>([]);
 	const complianceRows = $derived(
-		appService.currentUser ? appService.getComplianceMatrix(selectedYear, selectedSection) : []
+		!appService.currentUser
+			? []
+			: appService.isLiveApi
+				? liveCompliance
+				: appService.getComplianceMatrix(selectedYear, selectedSection).filter((r) => selectedPpatIds.length === 0 || selectedPpatIds.includes(r.ppat_id))
 	);
 
 	let liveSummary = $state<DashboardSummary | null>(null);
@@ -78,19 +102,22 @@
 		const f = {
 			...filter,
 			months: filter.months ? [...filter.months] : undefined,
-			section_ids: [...(filter.section_ids ?? [])]
+			section_ids: [...(filter.section_ids ?? [])],
+			ppat_ids: filter.ppat_ids ? [...filter.ppat_ids] : undefined
 		};
 		const seq = ++fetchSeq;
 		Promise.all([
 			appService.fetchDashboardSummary(f),
 			appService.fetchMonthlyTrends(f),
-			appService.fetchBreakdowns(f)
+			appService.fetchBreakdowns(f),
+			appService.fetchCompliance(f.year, f.section_ids ?? [], f.ppat_ids ?? [])
 		])
-			.then(([sum, tr, br]) => {
+			.then(([sum, tr, br, comp]) => {
 				if (seq !== fetchSeq) return;
 				liveSummary = sum;
 				liveTrends = tr;
 				liveBreakdowns = br;
+				liveCompliance = comp;
 			})
 			.catch(() => null);
 	});
@@ -154,7 +181,7 @@
 
 		return {
 			animationDuration: 220,
-			grid: { top: 16, right: 16, bottom: 28, left: 68 },
+			grid: { top: 16, right: 16, bottom: 28, left: 84 },
 			tooltip: {
 				trigger: 'axis',
 				confine: true,
@@ -408,7 +435,32 @@
 			}}
 		/>
 
-		<SectionFilter selected={selectedSection} onchange={(ids) => { selectedSection = ids; }} />
+		<SectionFilter
+			selected={selectedSection}
+			onchange={(ids) => {
+				selectedSection = ids;
+				const allowed = new Set(
+					appService.db.ppats
+						.filter(
+							(p) =>
+								p.status !== 'INACTIVE' &&
+								(ids.length === 0 || ids.includes(p.assigned_section_id ?? 'UNASSIGNED'))
+						)
+						.map((p) => p.id)
+				);
+				selectedPpatIds = selectedPpatIds.filter((id) => allowed.has(id));
+			}}
+		/>
+
+		<MultiSelect
+			options={ppatOptions}
+			selected={selectedPpatIds}
+			placeholder="Semua PPAT"
+			searchPlaceholder="Cari nama PPAT..."
+			onchange={(ids) => {
+				selectedPpatIds = ids;
+			}}
+		/>
 
 		<span class="scope-spacer"></span>
 		<span class="stamp">Diperbarui {formatDateTimeID(summary.last_updated_at)}</span>

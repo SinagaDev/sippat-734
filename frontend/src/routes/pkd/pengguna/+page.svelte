@@ -1,11 +1,83 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { appService } from '$lib/api/store.svelte';
 	import { formatDateTimeID, formatInt } from '$lib/format';
-	import type { Section, SectionType, UserAccount, UserRole } from '$lib/types';
+	import type { ARRecord, Section, SectionType, UserAccount, UserRole } from '$lib/types';
 
-	let activeTab = $state<'users' | 'sections'>('users');
+	let activeTab = $state<'users' | 'sections' | 'ar'>('users');
 	let infoMsg = $state('');
 	let errMsg = $state('');
+
+	// AR master state
+	let arList = $state<ARRecord[]>([]);
+	let showArModal = $state(false);
+	let editingArId = $state<number | undefined>(undefined);
+	let arNama = $state('');
+	let arNip = $state('');
+	let arSectionId = $state<number | null>(null);
+	let arUserId = $state<number | null>(null);
+	let arActive = $state(true);
+
+	async function reloadAr() {
+		if (!appService.isLiveApi) return;
+		arList = await appService.fetchArList().catch(() => []);
+	}
+
+	onMount(() => {
+		reloadAr();
+	});
+
+	function openNewAr() {
+		errMsg = '';
+		editingArId = undefined;
+		arNama = '';
+		arNip = '';
+		arSectionId = appService.db.sections.find((s) => s.section_type === 'PENGAWASAN')?.id ?? null;
+		arUserId = null;
+		arActive = true;
+		showArModal = true;
+	}
+
+	function openEditAr(ar: ARRecord) {
+		errMsg = '';
+		editingArId = ar.id;
+		arNama = ar.nama;
+		arNip = ar.nip ?? '';
+		arSectionId = ar.section_id;
+		arUserId = ar.user_id ?? null;
+		arActive = ar.is_active;
+		showArModal = true;
+	}
+
+	async function submitAr(e: SubmitEvent) {
+		e.preventDefault();
+		errMsg = '';
+		try {
+			await appService.saveAr({
+				id: editingArId,
+				nama: arNama,
+				nip: arNip || null,
+				section_id: arSectionId,
+				user_id: arUserId,
+				is_active: arActive
+			});
+			await reloadAr();
+			infoMsg = editingArId ? 'Data AR berhasil diperbarui.' : 'Data AR baru berhasil ditambahkan.';
+			showArModal = false;
+		} catch (err) {
+			errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data AR.';
+		}
+	}
+
+	async function handleDeleteAr(ar: ARRecord) {
+		try {
+			await appService.deleteAr(ar.id);
+			await reloadAr();
+			infoMsg = `AR "${ar.nama}" berhasil dihapus.`;
+		} catch (err) {
+			errMsg = err instanceof Error ? err.message : 'Gagal menghapus AR.';
+		}
+	}
 
 	// User modal state
 	let showUserModal = $state(false);
@@ -17,6 +89,27 @@
 	let uSectionId = $state<number | null>(2);
 	let uPassword = $state('');
 	let uActive = $state(true);
+	let uSelectedArId = $state<number | null>(null);
+
+	const selectableArOptions = $derived(
+		arList.filter((ar) => !ar.user_id || ar.user_id === editingUserId)
+	);
+
+	function handleSelectPegawaiAr(rawVal: string) {
+		const id = rawVal === '' ? null : Number(rawVal);
+		uSelectedArId = id;
+		if (!id) return;
+		const ar = arList.find((a) => a.id === id);
+		if (!ar) return;
+		uFullName = ar.nama;
+		uNip = ar.nip ?? '';
+		if (ar.section_id) uSectionId = ar.section_id;
+		uRole = 'PENGAWASAN';
+		if (!editingUserId && !uUsername.trim()) {
+			const slug = ar.nama.split(',')[0].toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').slice(0, 24);
+			if (slug) uUsername = slug;
+		}
+	}
 
 	// Password modal state
 	let passwordTarget = $state<UserAccount | null>(null);
@@ -40,11 +133,12 @@
 	function openNewUser() {
 		errMsg = '';
 		editingUserId = undefined;
+		uSelectedArId = null;
 		uUsername = '';
 		uFullName = '';
 		uNip = '';
 		uRole = 'PENGAWASAN';
-		uSectionId = 2;
+		uSectionId = appService.db.sections.find((s) => s.section_type === 'PENGAWASAN')?.id ?? 2;
 		uPassword = '';
 		uActive = true;
 		showUserModal = true;
@@ -53,9 +147,11 @@
 	function openEditUser(u: UserAccount) {
 		errMsg = '';
 		editingUserId = u.id;
+		const linkedAr = arList.find((a) => a.user_id === u.id);
+		uSelectedArId = linkedAr?.id ?? null;
 		uUsername = u.username;
-		uFullName = u.full_name;
-		uNip = u.nip ?? '';
+		uFullName = linkedAr?.nama ?? u.full_name;
+		uNip = linkedAr?.nip ?? u.nip ?? '';
 		uRole = u.role;
 		uSectionId = u.section_id;
 		uPassword = '';
@@ -71,7 +167,7 @@
 			return;
 		}
 		try {
-			await appService.saveUser({
+			const savedUser = await appService.saveUser({
 				id: editingUserId,
 				username: uUsername,
 				full_name: uFullName,
@@ -81,6 +177,33 @@
 				password: uPassword,
 				is_active: uActive
 			});
+			if (appService.isLiveApi && savedUser) {
+				const prevAr = arList.find((a) => a.user_id === savedUser.id);
+				if (prevAr && prevAr.id !== uSelectedArId) {
+					await appService.saveAr({
+						id: prevAr.id,
+						nama: prevAr.nama,
+						nip: prevAr.nip,
+						section_id: prevAr.section_id,
+						user_id: null,
+						is_active: prevAr.is_active
+					});
+				}
+				if (uSelectedArId) {
+					const picked = arList.find((a) => a.id === uSelectedArId);
+					if (picked && picked.user_id !== savedUser.id) {
+						await appService.saveAr({
+							id: picked.id,
+							nama: picked.nama,
+							nip: picked.nip,
+							section_id: picked.section_id,
+							user_id: savedUser.id,
+							is_active: picked.is_active
+						});
+					}
+				}
+				await reloadAr();
+			}
 			infoMsg = editingUserId
 				? `Akun & role pegawai "${uUsername}" berhasil diperbarui.`
 				: `Akun pegawai "${uUsername}" berhasil ditambahkan.`;
@@ -224,19 +347,21 @@
 </script>
 
 <svelte:head>
-	<title>Seksi & Akun Pegawai — SIPPAT 734</title>
+	<title>Akun — SIPPAT 734</title>
 </svelte:head>
 
 <div class="title-row">
 	<div>
-		<h1>Seksi dan akun pegawai</h1>
-		<p class="title-sub">Atur hak akses dan penempatan pegawai di KPP Pratama Batulicin.</p>
+		<h1>Akun</h1>
+		<p class="title-sub">Atur akun login, hak akses, dan penempatan pegawai di KPP Pratama Batulicin.</p>
 	</div>
 	<div class="title-actions">
 		{#if activeTab === 'users'}
 			<button type="button" class="btn btn-primary" onclick={openNewUser}>Tambah akun pegawai</button>
-		{:else}
+		{:else if activeTab === 'sections'}
 			<button type="button" class="btn btn-primary" onclick={openNewSection}>Tambah seksi baru</button>
+		{:else}
+			<button type="button" class="btn btn-primary" onclick={openNewAr}>Tambah AR baru</button>
 		{/if}
 	</div>
 </div>
@@ -268,6 +393,15 @@
 		onclick={() => (activeTab = 'sections')}
 	>
 		Daftar seksi kantor ({appService.db.sections.length})
+	</button>
+	<button
+		type="button"
+		role="tab"
+		class="underline-tab"
+		aria-selected={activeTab === 'ar'}
+		onclick={() => (activeTab = 'ar')}
+	>
+		Master Data AR ({arList.length})
 	</button>
 </div>
 
@@ -340,6 +474,56 @@
 			</table>
 		</div>
 	</section>
+{:else if activeTab === 'ar'}
+	<section class="panel">
+		{#if arList.length === 0}
+			<div class="empty-box">Belum ada data Account Representative (AR). Klik <strong>Tambah AR baru</strong>.</div>
+		{:else}
+			<div class="table-wrap">
+				<table class="data-table">
+					<thead>
+						<tr>
+							<th style="width: 64px;">ID</th>
+							<th>Nama AR</th>
+							<th>Seksi</th>
+							<th>NIP</th>
+							<th>Akun User</th>
+							<th>Status</th>
+							<th style="text-align: right;">Tindakan</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each arList as ar (ar.id)}
+							<tr>
+								<td class="mono-id" style="color: var(--muted);">#{ar.id}</td>
+								<td style="font-weight: 500;">{ar.nama}</td>
+								<td>{ar.section_name ?? '—'}</td>
+								<td class="mono-id">{ar.nip ?? '—'}</td>
+								<td>
+									{#if ar.user_username}
+										<span class="mono-id" style="font-weight: 500;">{ar.user_username}</span>
+									{:else}
+										<span style="color: var(--muted);">Belum tertaut</span>
+									{/if}
+								</td>
+								<td>
+									{#if ar.is_active}
+										<span class="pill pos">Aktif</span>
+									{:else}
+										<span class="pill">Nonaktif</span>
+									{/if}
+								</td>
+								<td style="text-align: right; white-space: nowrap;">
+									<button type="button" class="btn-link" style="margin-right: 12px;" onclick={() => openEditAr(ar)}>Ubah</button>
+									<button type="button" class="btn-link" style="color: var(--negative);" onclick={() => handleDeleteAr(ar)}>Hapus</button>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
 {:else}
 	<section class="panel">
 		<div class="table-wrap">
@@ -403,6 +587,22 @@
 			{/if}
 
 			<form onsubmit={submitUser} style="display: grid; gap: 14px;">
+				<div class="form-field">
+					<label for="u-ar-pick">Pilih pegawai (dari Master File AR)</label>
+					<select
+						id="u-ar-pick"
+						class="form-input"
+						value={uSelectedArId ?? ''}
+						onchange={(e) => handleSelectPegawaiAr((e.currentTarget as HTMLSelectElement).value)}
+					>
+						<option value="">— Pilih pegawai / input manual (Admin/Pelayanan) —</option>
+						{#each selectableArOptions as ar (ar.id)}
+							<option value={ar.id}>
+								{ar.nama}{ar.nip ? ` · ${ar.nip}` : ''}{ar.section_name ? ` (${ar.section_name})` : ''}
+							</option>
+						{/each}
+					</select>
+				</div>
 				{#if !editingUserId}
 					<div class="form-field">
 						<label for="u-uname">Username login</label>
@@ -410,12 +610,33 @@
 					</div>
 				{/if}
 				<div class="form-field">
-					<label for="u-name">Nama lengkap pegawai</label>
-					<input id="u-name" class="form-input" type="text" required bind:value={uFullName} />
+					<label for="u-name">
+						Nama lengkap pegawai
+						{#if uSelectedArId}<span style="color: var(--muted); font-size: 12px; font-weight: 400;">(otomatis dari Master AR)</span>{/if}
+					</label>
+					<input
+						id="u-name"
+						class="form-input"
+						type="text"
+						required
+						readonly={Boolean(uSelectedArId)}
+						style={uSelectedArId ? 'background: var(--raised); color: var(--muted);' : ''}
+						bind:value={uFullName}
+					/>
 				</div>
 				<div class="form-field">
-					<label for="u-nip">NIP (18 digit, opsional)</label>
-					<input id="u-nip" class="form-input mono-id" type="text" bind:value={uNip} />
+					<label for="u-nip">
+						NIP (18 digit, opsional)
+						{#if uSelectedArId}<span style="color: var(--muted); font-size: 12px; font-weight: 400;">(otomatis dari Master AR)</span>{/if}
+					</label>
+					<input
+						id="u-nip"
+						class="form-input mono-id"
+						type="text"
+						readonly={Boolean(uSelectedArId)}
+						style={uSelectedArId ? 'background: var(--raised); color: var(--muted);' : ''}
+						bind:value={uNip}
+					/>
 				</div>
 				<div class="form-field">
 					<label for="u-role">Peran aplikasi (RBAC)</label>
@@ -548,6 +769,85 @@
 					</button>
 				{/if}
 			</div>
+		</div>
+	</div>
+{/if}
+
+{#if showArModal}
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => {
+			if (e.target === e.currentTarget) showArModal = false;
+		}}
+	>
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Form Master Data AR">
+			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">
+				{editingArId ? 'Ubah Data AR' : 'Tambah Account Representative (AR)'}
+			</h2>
+			{#if errMsg}
+				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
+					{errMsg}
+				</div>
+			{/if}
+			<form onsubmit={submitAr} style="display: grid; gap: 14px;">
+				<div class="form-field">
+					<label for="ar-nama">Nama lengkap AR</label>
+					<input id="ar-nama" class="form-input" type="text" required bind:value={arNama} />
+				</div>
+				<div class="form-field">
+					<label for="ar-nip">NIP (opsional)</label>
+					<input id="ar-nip" class="form-input mono-id" type="text" bind:value={arNip} />
+				</div>
+				<div class="form-field">
+					<label for="ar-sec">Seksi Pengawasan</label>
+					<select
+						id="ar-sec"
+						class="form-input"
+						value={arSectionId ?? ''}
+						onchange={(e) => {
+							const v = (e.currentTarget as HTMLSelectElement).value;
+							arSectionId = v === '' ? null : Number(v);
+						}}
+					>
+						<option value="">— Pilih seksi —</option>
+						{#each appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN') as sec (sec.id)}
+							<option value={sec.id}>{sec.name}</option>
+						{/each}
+					</select>
+				</div>
+				<div class="form-field">
+					<label for="ar-user">Tautkan ke akun user (opsional)</label>
+					<select
+						id="ar-user"
+						class="form-input"
+						value={arUserId ?? ''}
+						onchange={(e) => {
+							const v = (e.currentTarget as HTMLSelectElement).value;
+							arUserId = v === '' ? null : Number(v);
+							const u = appService.db.users.find((x) => x.id === arUserId);
+							if (u) {
+								if (!arNama.trim()) arNama = u.full_name;
+								if (!arNip.trim() && u.nip) arNip = u.nip;
+								if (u.section_id) arSectionId = u.section_id;
+							}
+						}}
+					>
+						<option value="">— Belum punya akun / tidak ditautkan —</option>
+						{#each appService.db.users as u (u.id)}
+							<option value={u.id}>{u.username} — {u.full_name} ({u.role})</option>
+						{/each}
+					</select>
+				</div>
+				<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
+					<input type="checkbox" bind:checked={arActive} />
+					<span>AR aktif</span>
+				</label>
+				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+					<button type="button" class="btn" onclick={() => (showArModal = false)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan AR</button>
+				</div>
+			</form>
 		</div>
 	</div>
 {/if}

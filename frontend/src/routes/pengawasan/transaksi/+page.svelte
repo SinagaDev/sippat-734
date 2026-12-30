@@ -1,6 +1,7 @@
 <script lang="ts">
 	import SectionFilter from '$lib/components/SectionFilter.svelte';
 	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
+	import DatePicker from '$lib/components/DatePicker.svelte';
 	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import type {
 		AnomalyFilterType,
@@ -38,7 +39,7 @@
 	import { onMount } from 'svelte';
 
 	type GroupByKey = 'none' | 'ppat' | 'month' | 'kec' | 'jenis' | 'status' | 'section';
-	type OptionalColKey = 'jenis' | 'pihak' | 'kec' | 'njop' | 'setoran' | 'status';
+	type OptionalColKey = 'jenis' | 'pihak' | 'hak' | 'kec' | 'njop' | 'setoran' | 'status';
 
 	const ANOMALY_OPTIONS: MultiSelectOption<AnomalyFilterType>[] = [
 		{ value: 'ALL_ANOMALY', label: 'Semua beranomali' },
@@ -54,9 +55,97 @@
 		JENIS_TRANSAKSI_LABELS
 	).map(([code, label]) => ({ value: code as JenisTransaksiCode, label }));
 
+	let editTx = $state<PPATTransaction | null>(null);
+	let editForm = $state({
+		no_akta: '',
+		tgl_akta: '',
+		jenis_transaksi_code: 'PENJUALAN',
+		penjual_nama: '',
+		penjual_npwp_nik: '',
+		pembeli_nama: '',
+		pembeli_npwp_nik: '',
+		jenis_nomor_hak: '',
+		objek_alamat: '',
+		objek_desa_kel: '',
+		objek_kec: '',
+		luas_tanah_m2: 0,
+		luas_bangunan_m2: 0,
+		nop: '',
+		njop_tanah: 0,
+		njop_bangunan: 0,
+		nilai_pengalihan: 0,
+		ntpn: '',
+		tgl_penyetoran: '',
+		jumlah_setoran: 0,
+		keterangan: ''
+	});
+	let editSaving = $state(false);
+	let editError = $state('');
+	let txReloadTick = $state(0);
+
+	function openEditTx(row: PPATTransaction) {
+		editError = '';
+		editTx = row;
+		editForm = {
+			no_akta: row.no_akta ?? '',
+			tgl_akta: row.tgl_akta ?? '',
+			jenis_transaksi_code: row.jenis_transaksi_code ?? 'PENJUALAN',
+			penjual_nama: row.penjual_nama ?? '',
+			penjual_npwp_nik: row.penjual_npwp_nik ?? '',
+			pembeli_nama: row.pembeli_nama ?? '',
+			pembeli_npwp_nik: row.pembeli_npwp_nik ?? '',
+			jenis_nomor_hak: row.jenis_nomor_hak ?? '',
+			objek_alamat: row.objek_alamat ?? '',
+			objek_desa_kel: row.objek_desa_kel ?? '',
+			objek_kec: row.objek_kec ?? '',
+			luas_tanah_m2: Number(row.luas_tanah_m2 ?? 0),
+			luas_bangunan_m2: Number(row.luas_bangunan_m2 ?? 0),
+			nop: row.nop ?? '',
+			njop_tanah: Number(row.njop_tanah ?? 0),
+			njop_bangunan: Number(row.njop_bangunan ?? 0),
+			nilai_pengalihan: Number(row.nilai_pengalihan ?? 0),
+			ntpn: row.ntpn ?? '',
+			tgl_penyetoran: row.tgl_penyetoran ?? '',
+			jumlah_setoran: Number(row.jumlah_setoran ?? 0),
+			keterangan: row.keterangan ?? ''
+		};
+	}
+
+	async function handleSaveEditTx(e: SubmitEvent) {
+		e.preventDefault();
+		if (!editTx) return;
+		editSaving = true;
+		editError = '';
+		try {
+			const updated = await appService.updateTransaction(editTx.id, {
+				...editForm,
+				luas_tanah_m2: Number(editForm.luas_tanah_m2) || 0,
+				luas_bangunan_m2: Number(editForm.luas_bangunan_m2) || 0,
+				njop_tanah: Number(editForm.njop_tanah) || 0,
+				njop_bangunan: Number(editForm.njop_bangunan) || 0,
+				nilai_pengalihan: Number(editForm.nilai_pengalihan) || 0,
+				jumlah_setoran: Number(editForm.jumlah_setoran) || 0
+			});
+			liveTxResponse = {
+				...liveTxResponse,
+				items: liveTxResponse.items.map((item) => (item.id === updated.id ? updated : item))
+			};
+			if (selectedTx?.id === updated.id) selectedTx = updated;
+			txReloadTick += 1;
+			appService.hydrateFromBackend();
+			editTx = null;
+			appService.showToast(`Transaksi akta ${updated.no_akta} berhasil diperbarui.`);
+		} catch (err) {
+			editError = err instanceof Error ? err.message : 'Gagal memperbarui transaksi akta.';
+		} finally {
+			editSaving = false;
+		}
+	}
+
 	const OPTIONAL_COLS: { key: OptionalColKey; label: string }[] = [
 		{ key: 'jenis', label: 'Jenis' },
 		{ key: 'pihak', label: 'Penjual → Pembeli' },
+		{ key: 'hak', label: 'Jenis & No. Hak' },
 		{ key: 'kec', label: 'Kecamatan & NOP' },
 		{ key: 'njop', label: 'Total NJOP' },
 		{ key: 'setoran', label: 'Setoran NTPN' },
@@ -68,7 +157,7 @@
 	let filterYear = $state(Number(page.url.searchParams.get('year')) || new Date().getFullYear());
 	let filterMonths = $state<number[]>(readIntList(page.url.searchParams, 'months', 'month'));
 	let filterSection = $state<SectionKey[]>(readSections(page.url.searchParams));
-	let filterPpats = $state<number[]>(readIntList(page.url.searchParams, 'ppats', 'ppat'));
+	let filterPpats = $state<number[]>(readIntList(page.url.searchParams, 'ppats', 'ppat', 'ppat_id'));
 	let filterJenisList = $state<JenisTransaksiCode[]>(
 		readStrList<JenisTransaksiCode>(page.url.searchParams, 'jenis')
 	);
@@ -259,6 +348,7 @@
 		const isGrouped = groupBy !== 'none';
 		const pg = isGrouped ? 1 : pageIndex + 1;
 		const sz = isGrouped ? 5000 : pageSize;
+		void txReloadTick;
 		const seq = ++txFetchSeq;
 
 		appService
@@ -736,11 +826,37 @@
 </div>
 
 <section class="panel">
-	<!-- TABLE TOOLBAR: GROUPING, COLUMNS, DENSITY -->
-	<div class="table-toolbar">
-		<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-			<label for="group-by-select" class="panel-meta" style="font-weight: 500;">Kelompokkan:</label>
-			<select id="group-by-select" class="control-select" bind:value={groupBy} style="height: 34px;">
+	<!-- TABLE TOOLBAR: SEARCH, GROUPING, COLUMNS, DENSITY -->
+	<div class="table-toolbar" style="display: flex; align-items: center; justify-content: flex-start; gap: 16px; flex-wrap: wrap;">
+		<div style="display: flex; align-items: center; gap: 8px; flex: 0 1 300px; min-width: 220px;">
+			<input
+				type="search"
+				class="control-input"
+				style="height: 36px; width: 100%; font-size: 13px;"
+				placeholder="Cari NOP, NTPN, No. Akta, Nama, Hak..."
+				bind:value={searchQuery}
+				aria-label="Filter pencarian transaksi pada tabel"
+			/>
+		</div>
+
+		<MultiSelect
+			options={ppatOptions}
+			selected={filterPpats}
+			placeholder="Semua PPAT ({scopedPpats.length})"
+			searchPlaceholder="Cari nama / NIK PPAT..."
+			onchange={(vals) => (filterPpats = vals)}
+		/>
+
+		<MultiSelect
+			options={JENIS_OPTIONS}
+			selected={filterJenisList}
+			placeholder="Semua jenis"
+			onchange={(vals) => (filterJenisList = vals)}
+		/>
+
+		<div style="display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;">
+			<label for="group-by-select" class="panel-meta" style="font-weight: 500; white-space: nowrap; margin: 0;">Kelompokkan:</label>
+			<select id="group-by-select" class="control-select" bind:value={groupBy} style="height: 36px;">
 				<option value="none">Tanpa pengelompokan</option>
 				<option value="ppat">Per PPAT</option>
 				<option value="month">Per Bulan</option>
@@ -763,34 +879,6 @@
 					Tutup semua
 				</button>
 			{/if}
-		</div>
-
-		<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-			<details class="col-menu">
-				<summary class="btn" style="height: 34px;">Kolom</summary>
-				<div class="col-menu-panel">
-					{#each OPTIONAL_COLS as col (col.key)}
-						<label>
-							<input
-								type="checkbox"
-								checked={!hiddenCols.has(col.key)}
-								onchange={() => toggleColumn(col.key)}
-							/>
-							<span>{col.label}</span>
-						</label>
-					{/each}
-				</div>
-			</details>
-			<button
-				type="button"
-				class="btn"
-				style="height: 34px;"
-				aria-pressed={compactMode}
-				onclick={toggleCompact}
-				title="Ubah kerapatan baris tabel"
-			>
-				{compactMode ? 'Normal' : 'Padat'}
-			</button>
 		</div>
 	</div>
 
@@ -821,6 +909,7 @@
 						</th>
 						{#if colVisible('jenis')}<th>Jenis</th>{/if}
 						{#if colVisible('pihak')}<th>Penjual → Pembeli</th>{/if}
+						{#if colVisible('hak')}<th>Jenis &amp; No. Hak</th>{/if}
 						{#if colVisible('kec')}<th>Kecamatan & NOP</th>{/if}
 						{#if colVisible('njop')}
 							<th class="num-col">
@@ -873,8 +962,17 @@
 							{#if colVisible('pihak')}
 								<td>
 									<span>{row.penjual_nama}</span>
+									{#if row.penjual_npwp_nik}
+										<span class="cell-sub mono-id" style="font-size: 11px;">{row.penjual_npwp_nik}</span>
+									{/if}
 									<span class="cell-sub">→ {row.pembeli_nama}</span>
+									{#if row.pembeli_npwp_nik}
+										<span class="cell-sub mono-id" style="font-size: 11px;">{row.pembeli_npwp_nik}</span>
+									{/if}
 								</td>
+							{/if}
+							{#if colVisible('hak')}
+								<td class="mono-id" style="font-size: 12px;">{row.jenis_nomor_hak ?? '—'}</td>
 							{/if}
 							{#if colVisible('kec')}
 								<td>
@@ -895,10 +993,17 @@
 							{#if colVisible('status')}
 								<td><span class={statusPill(row).cls}>{statusPill(row).label}</span></td>
 							{/if}
-							<td style="text-align: right;">
-								<button type="button" class="btn-link" onclick={() => (selectedTx = row)}>
-									Rincian
-								</button>
+							<td style="text-align: right; white-space: nowrap;">
+								<div style="display: inline-flex; align-items: center; gap: 10px;">
+									<button type="button" class="btn-link" onclick={() => (selectedTx = row)}>
+										Rincian
+									</button>
+									{#if appService.isLiveApi && isPkd}
+										<button type="button" class="btn-link" style="color: var(--warning);" onclick={() => openEditTx(row)}>
+											Edit
+										</button>
+									{/if}
+								</div>
 							</td>
 						</tr>
 					{/snippet}
@@ -1141,6 +1246,7 @@
 
 				<div style="border-top: 1px solid var(--rule); padding-top: 12px;">
 					<div style="font-weight: 600; margin-bottom: 6px;">Objek Tanah dan/atau Bangunan (19–24, 31)</div>
+					<div>Jenis &amp; Nomor Hak: <span class="mono-id">{selectedTx.jenis_nomor_hak ?? '—'}</span></div>
 					<div>NOP: <span class="mono-id">{selectedTx.nop ?? '—'}</span></div>
 					<div>Luas Tanah: <span class="num">{formatArea(selectedTx.luas_tanah_m2)}</span> · Luas Bangunan: <span class="num">{formatArea(selectedTx.luas_bangunan_m2)}</span></div>
 					<div style="color: var(--muted);">{selectedTx.objek_alamat ?? '—'}, {selectedTx.objek_desa_kel ?? '—'}, Kec. {selectedTx.objek_kec ?? '—'}</div>
@@ -1150,6 +1256,137 @@
 				</div>
 			</div>
 		</aside>
+	</div>
+{/if}
+
+{#if editTx}
+	<div
+		class="modal-backdrop"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Edit transaksi akta"
+		tabindex="-1"
+		onclick={(e) => {
+			if (e.target === e.currentTarget) editTx = null;
+		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') editTx = null;
+		}}
+	>
+		<form class="modal-dialog" style="width: min(720px, 100%); max-height: 90svh; overflow-y: auto;" onsubmit={handleSaveEditTx}>
+			<div class="panel-header">
+				<div>
+					<h2 style="font-size: 18px;">Edit transaksi akta {editTx.no_akta}</h2>
+					<div class="panel-meta">{editTx.ppat_nama} · Indikator anomali akan dihitung ulang otomatis.</div>
+				</div>
+				<button type="button" class="btn" onclick={() => (editTx = null)}>Batal</button>
+			</div>
+
+			{#if editError}
+				<div role="alert" style="padding: 10px 12px; border-radius: 10px; background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 12px;">
+					{editError}
+				</div>
+			{/if}
+
+			<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+				<div class="form-field">
+					<label for="etx-no">No. Akta</label>
+					<input id="etx-no" class="form-input" type="text" required bind:value={editForm.no_akta} />
+				</div>
+				<div class="form-field">
+					<label for="etx-tgl">Tgl Akta</label>
+					<DatePicker id="etx-tgl" required bind:value={editForm.tgl_akta} />
+				</div>
+				<div class="form-field">
+					<label for="etx-jenis">Jenis Transaksi</label>
+					<select id="etx-jenis" class="control-select" style="width: 100%; height: 40px;" bind:value={editForm.jenis_transaksi_code}>
+						{#each Object.entries(JENIS_TRANSAKSI_LABELS) as [code, label] (code)}
+							<option value={code}>{label}</option>
+						{/each}
+					</select>
+				</div>
+				<div class="form-field">
+					<label for="etx-penjual">Nama Penjual</label>
+					<input id="etx-penjual" class="form-input" type="text" required bind:value={editForm.penjual_nama} />
+				</div>
+				<div class="form-field">
+					<label for="etx-penjual-nik">NPWP/NIK Penjual</label>
+					<input id="etx-penjual-nik" class="form-input mono-id" type="text" bind:value={editForm.penjual_npwp_nik} />
+				</div>
+				<div class="form-field">
+					<label for="etx-pembeli">Nama Pembeli</label>
+					<input id="etx-pembeli" class="form-input" type="text" required bind:value={editForm.pembeli_nama} />
+				</div>
+				<div class="form-field">
+					<label for="etx-pembeli-nik">NPWP/NIK Pembeli</label>
+					<input id="etx-pembeli-nik" class="form-input mono-id" type="text" bind:value={editForm.pembeli_npwp_nik} />
+				</div>
+				<div class="form-field">
+					<label for="etx-hak">Jenis dan Nomor Hak</label>
+					<input id="etx-hak" class="form-input" type="text" placeholder="Contoh: SHM 01234" bind:value={editForm.jenis_nomor_hak} />
+				</div>
+				<div class="form-field">
+					<label for="etx-nop">NOP</label>
+					<input id="etx-nop" class="form-input mono-id" type="text" bind:value={editForm.nop} />
+				</div>
+				<div class="form-field">
+					<label for="etx-kec">Kecamatan Objek</label>
+					<input id="etx-kec" class="form-input" type="text" bind:value={editForm.objek_kec} />
+				</div>
+				<div class="form-field">
+					<label for="etx-desa">Desa/Kel Objek</label>
+					<input id="etx-desa" class="form-input" type="text" bind:value={editForm.objek_desa_kel} />
+				</div>
+				<div class="form-field">
+					<label for="etx-alamat">Alamat Objek</label>
+					<input id="etx-alamat" class="form-input" type="text" bind:value={editForm.objek_alamat} />
+				</div>
+				<div class="form-field">
+					<label for="etx-lt">Luas Tanah (m²)</label>
+					<input id="etx-lt" class="form-input num" type="number" step="0.01" min="0" bind:value={editForm.luas_tanah_m2} />
+				</div>
+				<div class="form-field">
+					<label for="etx-lb">Luas Bangunan (m²)</label>
+					<input id="etx-lb" class="form-input num" type="number" step="0.01" min="0" bind:value={editForm.luas_bangunan_m2} />
+				</div>
+				<div class="form-field">
+					<label for="etx-njop-t">NJOP Tanah (Rp)</label>
+					<input id="etx-njop-t" class="form-input num" type="number" min="0" bind:value={editForm.njop_tanah} />
+				</div>
+				<div class="form-field">
+					<label for="etx-njop-b">NJOP Bangunan (Rp)</label>
+					<input id="etx-njop-b" class="form-input num" type="number" min="0" bind:value={editForm.njop_bangunan} />
+				</div>
+				<div class="form-field">
+					<label for="etx-nilai">Nilai Pengalihan (Rp)</label>
+					<input id="etx-nilai" class="form-input num" type="number" min="0" bind:value={editForm.nilai_pengalihan} />
+				</div>
+				<div class="form-field">
+					<label for="etx-ntpn">NTPN</label>
+					<input id="etx-ntpn" class="form-input mono-id" type="text" bind:value={editForm.ntpn} />
+				</div>
+				<div class="form-field">
+					<label for="etx-tgl-s">Tgl Setor</label>
+					<DatePicker id="etx-tgl-s" dropUp bind:value={editForm.tgl_penyetoran} placeholder="Belum ada tanggal" />
+				</div>
+				<div class="form-field">
+					<label for="etx-setor">Jumlah Setoran (Rp)</label>
+					<input id="etx-setor" class="form-input num" type="number" min="0" bind:value={editForm.jumlah_setoran} />
+				</div>
+			</div>
+
+			<div class="form-field" style="margin-top: 12px;">
+				<label for="etx-ket">Keterangan</label>
+				<input id="etx-ket" class="form-input" type="text" bind:value={editForm.keterangan} />
+			</div>
+
+			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+				<button type="button" class="btn" onclick={() => (editTx = null)}>Batal</button>
+				<button type="submit" class="btn btn-primary" disabled={editSaving}>
+					{editSaving ? 'Menyimpan…' : 'Simpan perubahan'}
+				</button>
+			</div>
+		</form>
 	</div>
 {/if}
 
@@ -1178,30 +1415,4 @@
 		flex-wrap: wrap;
 	}
 	.group-totals strong { color: var(--text); }
-	.col-menu { position: relative; }
-	.col-menu summary { list-style: none; }
-	.col-menu summary::-webkit-details-marker { display: none; }
-	.col-menu-panel {
-		position: absolute;
-		right: 0;
-		top: calc(100% + 6px);
-		z-index: 25;
-		min-width: 190px;
-		padding: 6px;
-		background: #fff;
-		border: 1px solid var(--border);
-		border-radius: 10px;
-		box-shadow: 0 8px 24px rgba(16, 39, 72, 0.14);
-		display: grid;
-	}
-	.col-menu-panel label {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 8px;
-		border-radius: 6px;
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.col-menu-panel label:hover { background: var(--raised); }
 </style>

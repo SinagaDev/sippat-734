@@ -20,6 +20,7 @@ export type CanonicalFieldKey =
 	| 'pembeli_alamat'
 	| 'pembeli_desa_kel'
 	| 'pembeli_kec'
+	| 'jenis_nomor_hak'
 	| 'objek_alamat'
 	| 'objek_desa_kel'
 	| 'objek_kec'
@@ -68,13 +69,50 @@ export interface UserAccount {
 	last_login_at: string | null;
 }
 
+export interface ARRecord {
+	id: number;
+	nip: string | null;
+	nama: string;
+	section_id: number | null;
+	section_name: string | null;
+	user_id?: number | null;
+	user_username?: string | null;
+	user_full_name?: string | null;
+	is_active: boolean;
+	updated_at: string;
+}
+
+export interface WPRecord {
+	id: number;
+	npwp_nik: string;
+	npwp16?: string | null;
+	nik?: string | null;
+	nama_wp: string;
+	alamat: string | null;
+	kelurahan?: string | null;
+	kecamatan?: string | null;
+	kabupaten: string | null;
+	status_wp?: string | null;
+	jenis_wp?: string | null;
+	nip_ar_raw?: string | null;
+	nama_ar_raw?: string | null;
+	assigned_section_id: number | null;
+	assigned_section_name: string | null;
+	assigned_ar_id: number | null;
+	assigned_ar_name: string | null;
+	updated_at: string;
+}
+
 export interface PPATRecord {
 	id: number;
 	nik_notaris: string;
 	nama_notaris: string;
 	wilayah_kerja: string;
+	kabupaten?: string | null;
 	assigned_section_id: number | null;
 	assigned_section_name: string | null;
+	assigned_ar_id?: number | null;
+	assigned_ar_name?: string | null;
 	status: PPATStatus;
 	auto_created: boolean;
 	active_batches_count: number;
@@ -97,7 +135,7 @@ export interface PPATAssignmentHistory {
 }
 
 export interface ColumnMappingEntry {
-	canonical_key: CanonicalFieldKey;
+	canonical_key: CanonicalFieldKey | (string & {});
 	petunjuk_no: string;
 	label: string;
 	required: boolean;
@@ -141,6 +179,9 @@ export interface ReportBatch {
 	original_filename: string;
 	file_size_bytes: number;
 	file_sha256: string;
+	letter_pdf_filename?: string | null;
+	letter_pdf_size_bytes?: number | null;
+	letter_pdf_sha256?: string | null;
 	status: BatchStatus;
 	mapping_mode: MappingMode;
 	sheet_name: string;
@@ -193,6 +234,7 @@ export interface PPATTransaction {
 	pembeli_desa_kel: string | null;
 	pembeli_kec: string | null;
 	objek_alamat: string | null;
+	jenis_nomor_hak?: string | null;
 	objek_desa_kel: string | null;
 	objek_kec: string | null;
 	luas_tanah_m2: number;
@@ -214,6 +256,16 @@ export interface PPATTransaction {
 	has_anomaly: boolean;
 }
 
+export interface MappingFieldDef {
+	key: string;
+	petunjuk_no: string;
+	label: string;
+	required: boolean;
+	default_col: number;
+	aliases: string[];
+	is_custom?: boolean;
+}
+
 export interface MappingTemplate {
 	id: number;
 	name: string;
@@ -223,7 +275,8 @@ export interface MappingTemplate {
 	pph_rate_pct: number;
 	pph_tolerance_pct: number;
 	ntpn_exempt_codes: JenisTransaksiCode[];
-	aliases: Record<CanonicalFieldKey, string[]>;
+	aliases: Record<string, string[]>;
+	fields?: MappingFieldDef[];
 	updated_by_name: string;
 	updated_at: string;
 }
@@ -325,12 +378,22 @@ export interface ComplianceMonthCell {
 	anomaly_count: number;
 }
 
+export interface JenisBreakdownItem {
+	code: string;
+	label: string;
+	count: number;
+}
+
 export interface ComplianceRow {
 	ppat_id: number;
 	nik_notaris: string;
 	nama_notaris: string;
 	section_name: string | null;
+	ar_name?: string | null;
+	kabupaten?: string | null;
 	reported_months: number;
+	total_akta_year?: number;
+	jenis_breakdown?: JenisBreakdownItem[];
 	months: ComplianceMonthCell[];
 }
 

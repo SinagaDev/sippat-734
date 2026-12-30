@@ -40,19 +40,20 @@ export const CANONICAL_FIELDS: CanonicalFieldSpec[] = [
 	{ key: 'pembeli_alamat', petunjuk_no: '(16)', default_col: 11, label: 'Pembeli > Alamat', required: false },
 	{ key: 'pembeli_desa_kel', petunjuk_no: '(17)', default_col: 12, label: 'Pembeli > Desa/Kel', required: false },
 	{ key: 'pembeli_kec', petunjuk_no: '(18)', default_col: 13, label: 'Pembeli > Kecamatan', required: false },
-	{ key: 'objek_alamat', petunjuk_no: '(19)', default_col: 14, label: 'Alamat tanah/bangunan', required: false },
-	{ key: 'objek_desa_kel', petunjuk_no: '(20)', default_col: 15, label: 'Desa/Kel tanah/bangunan', required: false },
-	{ key: 'objek_kec', petunjuk_no: '(21)', default_col: 16, label: 'Kecamatan tanah/bangunan', required: false },
-	{ key: 'luas_tanah_m2', petunjuk_no: '(22)', default_col: 17, label: 'Luas > Tanah (m²)', required: false },
-	{ key: 'luas_bangunan_m2', petunjuk_no: '(23)', default_col: 18, label: 'Luas > Bangunan (m²)', required: false },
-	{ key: 'nop', petunjuk_no: '(24)', default_col: 19, label: 'NOP', required: false },
-	{ key: 'njop_tanah', petunjuk_no: '(25)', default_col: 20, label: 'NJOP > Tanah (Rp)', required: false },
-	{ key: 'njop_bangunan', petunjuk_no: '(26)', default_col: 21, label: 'NJOP > Bangunan (Rp)', required: false },
-	{ key: 'nilai_pengalihan', petunjuk_no: '(27)', default_col: 22, label: 'Nilai pengalihan (Rp)', required: true },
-	{ key: 'ntpn', petunjuk_no: '(28)', default_col: 23, label: 'Bukti setoran > NTPN', required: false },
-	{ key: 'tgl_penyetoran', petunjuk_no: '(29)', default_col: 24, label: 'Bukti setoran > Tgl setor', required: false },
-	{ key: 'jumlah_setoran', petunjuk_no: '(30)', default_col: 25, label: 'Bukti setoran > Jumlah (Rp)', required: false },
-	{ key: 'keterangan', petunjuk_no: '(31)', default_col: 26, label: 'Keterangan', required: false }
+	{ key: 'jenis_nomor_hak', petunjuk_no: '(19)', default_col: 14, label: 'Jenis dan Nomor Hak', required: false },
+	{ key: 'objek_alamat', petunjuk_no: '(20)', default_col: 15, label: 'Alamat tanah/bangunan', required: false },
+	{ key: 'objek_desa_kel', petunjuk_no: '(21)', default_col: 16, label: 'Desa/Kel tanah/bangunan', required: false },
+	{ key: 'objek_kec', petunjuk_no: '(22)', default_col: 17, label: 'Kecamatan tanah/bangunan', required: false },
+	{ key: 'luas_tanah_m2', petunjuk_no: '(23)', default_col: 18, label: 'Luas > Tanah (m²)', required: false },
+	{ key: 'luas_bangunan_m2', petunjuk_no: '(24)', default_col: 19, label: 'Luas > Bangunan (m²)', required: false },
+	{ key: 'nop', petunjuk_no: '(25)', default_col: 20, label: 'NOP', required: false },
+	{ key: 'njop_tanah', petunjuk_no: '(26)', default_col: 21, label: 'NJOP > Tanah (Rp)', required: false },
+	{ key: 'njop_bangunan', petunjuk_no: '(27)', default_col: 22, label: 'NJOP > Bangunan (Rp)', required: false },
+	{ key: 'nilai_pengalihan', petunjuk_no: '(28)', default_col: 23, label: 'Nilai pengalihan (Rp)', required: true },
+	{ key: 'ntpn', petunjuk_no: '(29)', default_col: 24, label: 'Bukti setoran > NTPN', required: false },
+	{ key: 'tgl_penyetoran', petunjuk_no: '(30)', default_col: 25, label: 'Bukti setoran > Tgl setor', required: false },
+	{ key: 'jumlah_setoran', petunjuk_no: '(31)', default_col: 26, label: 'Bukti setoran > Jumlah (Rp)', required: false },
+	{ key: 'keterangan', petunjuk_no: '(32)', default_col: 27, label: 'Keterangan', required: false }
 ];
 
 export const DEFAULT_MAPPING_TEMPLATE: MappingTemplate = {
@@ -79,19 +80,20 @@ export const DEFAULT_MAPPING_TEMPLATE: MappingTemplate = {
 		pembeli_alamat: ['identitas pembeli alamat', 'alamat pembeli', '(16)'],
 		pembeli_desa_kel: ['identitas pembeli desa/kel', 'desa pembeli', '(17)'],
 		pembeli_kec: ['identitas pembeli kec', 'kecamatan pembeli', '(18)'],
-		objek_alamat: ['alamat tanah/bangunan', 'letak tanah dan bangunan', 'alamat objek', '(19)'],
-		objek_desa_kel: ['desa/kel tanah bangunan', 'desa objek', 'kelurahan tanah', '(20)'],
-		objek_kec: ['kec tanah bangunan', 'kecamatan tanah bangunan', 'kecamatan objek', '(21)'],
-		luas_tanah_m2: ['luas tanah', 'luas tanah m2', '(22)'],
-		luas_bangunan_m2: ['luas bangunan', 'luas bangunan m2', '(23)'],
-		nop: ['nop', 'nomor objek pajak', '(24)'],
-		njop_tanah: ['njop tanah', '(25)'],
-		njop_bangunan: ['njop bangunan', '(26)'],
-		nilai_pengalihan: ['nilai pengalihan', 'harga transaksi', 'nilai transaksi', '(27)'],
-		ntpn: ['bukti penyetoran ntpn', 'ntpn', 'nomor transaksi penerimaan negara', '(28)'],
-		tgl_penyetoran: ['bukti penyetoran tgl penyetoran', 'tgl penyetoran', 'tanggal setor', '(29)'],
-		jumlah_setoran: ['bukti penyetoran jumlah', 'jumlah setoran', 'pph dibayar', '(30)'],
-		keterangan: ['ket', 'keterangan', '(31)']
+		jenis_nomor_hak: ['jenis dan nomor hak', 'jenis & nomor hak', 'jenis nomor hak', 'nomor hak', 'jenis hak', '(19)'],
+		objek_alamat: ['alamat tanah/bangunan', 'letak tanah dan bangunan', 'alamat objek', '(20)'],
+		objek_desa_kel: ['desa/kel tanah bangunan', 'desa objek', 'kelurahan tanah', '(21)'],
+		objek_kec: ['kec tanah bangunan', 'kecamatan tanah bangunan', 'kecamatan objek', '(22)'],
+		luas_tanah_m2: ['luas tanah', 'luas tanah m2', '(23)'],
+		luas_bangunan_m2: ['luas bangunan', 'luas bangunan m2', '(24)'],
+		nop: ['nop', 'nomor objek pajak', '(25)'],
+		njop_tanah: ['njop tanah', '(26)'],
+		njop_bangunan: ['njop bangunan', '(27)'],
+		nilai_pengalihan: ['nilai pengalihan', 'harga transaksi', 'nilai transaksi', '(28)'],
+		ntpn: ['bukti penyetoran ntpn', 'ntpn', 'nomor transaksi penerimaan negara', '(29)'],
+		tgl_penyetoran: ['bukti penyetoran tgl penyetoran', 'tgl penyetoran', 'tanggal setor', '(30)'],
+		jumlah_setoran: ['bukti penyetoran jumlah', 'jumlah setoran', 'pph dibayar', '(31)'],
+		keterangan: ['ket', 'keterangan', '(32)']
 	},
 	updated_by_name: 'Admin PKD',
 	updated_at: '2026-12-01T08:30:00+08:00'
@@ -437,7 +439,7 @@ export function extractRowsWithMapping(params: {
 		template
 	} = params;
 
-	const colOf = new Map<CanonicalFieldKey, number>();
+	const colOf = new Map<string, number>();
 	for (const m of column_mappings) {
 		if (m.excel_col_index !== null) {
 			colOf.set(m.canonical_key, m.excel_col_index);
@@ -667,6 +669,7 @@ export function extractRowsWithMapping(params: {
 			pembeli_alamat: strOrNull('pembeli_alamat'),
 			pembeli_desa_kel: strOrNull('pembeli_desa_kel'),
 			pembeli_kec: strOrNull('pembeli_kec'),
+			jenis_nomor_hak: strOrNull('jenis_nomor_hak'),
 			objek_alamat: strOrNull('objek_alamat'),
 			objek_desa_kel: strOrNull('objek_desa_kel'),
 			objek_kec: strOrNull('objek_kec'),
@@ -722,10 +725,18 @@ export async function parseExcelWorkbook(
 	const row6 = grid[5] ?? [];
 	const row7 = grid[6] ?? [];
 
-	const isStandardIndexRow =
+	const isStandard28 =
 		String(row7[0] ?? '').trim() === '(5)' &&
 		String(row7[1] ?? '').trim() === '(6)' &&
-		String(row7[26] ?? '').trim() === '(31)';
+		String(row7[27] ?? '').trim() === '(32)';
+	const col14Hdr = `${String(row5[14] ?? '')} ${String(row6[14] ?? '')}`.toUpperCase();
+	const isLegacy27 =
+		!isStandard28 &&
+		String(row7[0] ?? '').trim() === '(5)' &&
+		String(row7[1] ?? '').trim() === '(6)' &&
+		String(row7[26] ?? '').trim() === '(31)' &&
+		!col14Hdr.includes('HAK');
+	const isStandardIndexRow = isStandard28 || isLegacy27;
 
 	const cfgStart = Math.max(2, Number(template.data_start_row) || 8);
 	let headerTopIdx = 4;
@@ -791,7 +802,38 @@ export async function parseExcelWorkbook(
 	let allExact = isStandardIndexRow;
 
 	for (const spec of CANONICAL_FIELDS) {
-		if (isStandardIndexRow && String(row7[spec.default_col] ?? '').trim() === spec.petunjuk_no) {
+		if (isLegacy27) {
+			if (spec.key === 'jenis_nomor_hak') {
+				column_mappings.push({
+					canonical_key: spec.key,
+					petunjuk_no: spec.petunjuk_no,
+					label: spec.label,
+					required: spec.required,
+					excel_col_index: null,
+					excel_col_letter: null,
+					excel_header_raw: null,
+					confidence: 0,
+					match_mode: 'UNMAPPED'
+				});
+				continue;
+			}
+			const legCol = spec.default_col < 14 ? spec.default_col : spec.default_col - 1;
+			const avail = available_columns.find((a) => a.col_index === legCol);
+			usedCols.add(legCol);
+			column_mappings.push({
+				canonical_key: spec.key,
+				petunjuk_no: `(${legCol + 5})`,
+				label: spec.label,
+				required: spec.required,
+				excel_col_index: legCol,
+				excel_col_letter: colIndexToLetter(legCol),
+				excel_header_raw: avail?.header_text ?? spec.label,
+				confidence: 100,
+				match_mode: 'EXACT'
+			});
+			continue;
+		}
+		if (isStandard28 && String(row7[spec.default_col] ?? '').trim() === spec.petunjuk_no) {
 			const avail = available_columns.find((a) => a.col_index === spec.default_col);
 			usedCols.add(spec.default_col);
 			column_mappings.push({

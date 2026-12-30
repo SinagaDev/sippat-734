@@ -14,10 +14,12 @@ from ..excel_engine import (
     JENIS_TRANSAKSI_LABELS,
     MONTH_SHORT_ID,
     build_ppat_sheets_excel_bytes,
+    clean_tax_id,
     month_label,
     sanitize_spreadsheet_text,
 )
-from ..models import PPATMaster, PPATTransaction, ReportBatch, Section, User
+from ..models import ARMaster, MappingTemplate, PPATMaster, PPATTransaction, ReportBatch, Section, User, WPMaster
+from ..schemas import TransactionUpdateRequest
 from ..security import get_client_ip, record_audit, require_roles
 from ..serializers import _iso, serialize_transaction
 
@@ -87,6 +89,35 @@ def _anomaly_clause(anomaly_type: str):
     return None
 
 
+def _get_pengawasan_wp_set(db: Session, user: User) -> set[str] | None:
+    """Return allowed WP NPWP / NPWP16 / NIK set for PENGAWASAN users (None means unrestricted for PKD)."""
+    if user.role != "PENGAWASAN":
+        return None
+    linked_ar = db.scalar(
+        select(ARMaster).where(ARMaster.user_id == user.id, ARMaster.is_active.is_(True))
+    )
+    if linked_ar is not None:
+        rows = db.execute(
+            select(WPMaster.npwp_nik, WPMaster.npwp16, WPMaster.nik).where(
+                WPMaster.assigned_ar_id == linked_ar.id
+            )
+        ).all()
+    else:
+        if not user.section_id:
+            return set()
+        rows = db.execute(
+            select(WPMaster.npwp_nik, WPMaster.npwp16, WPMaster.nik).where(
+                WPMaster.assigned_section_id == user.section_id
+            )
+        ).all()
+    out: set[str] = set()
+    for npwp, npwp16, nik in rows:
+        for val in (npwp, npwp16, nik):
+            if val and str(val).strip():
+                out.add(str(val).strip())
+    return out
+
+
 def _build_active_tx_filter_stmt(
     stmt,
     db: Session,
@@ -122,16 +153,24 @@ def _build_active_tx_filter_stmt(
     if eff_months:
         stmt = stmt.where(PPATTransaction.period_month.in_(eff_months))
 
-    stmt = _filter_sections(stmt, eff_scope)
+    wp_set = _get_pengawasan_wp_set(db, user)
+    if wp_set is not None:
+        if not wp_set:
+            stmt = stmt.where(PPATTransaction.id == -1)
+        else:
+            stmt = stmt.where(
+                or_(
+                    PPATTransaction.penjual_npwp_nik.in_(wp_set),
+                    PPATTransaction.pembeli_npwp_nik.in_(wp_set),
+                )
+            )
+    else:
+        stmt = _filter_sections(stmt, eff_scope)
 
     eff_ppat_ids = _parse_int_csv(ppat_ids, "ppat_ids")
     if not eff_ppat_ids and ppat_id is not None:
         eff_ppat_ids = [ppat_id]
     if eff_ppat_ids:
-        if user.role == "PENGAWASAN":
-            found = list(db.scalars(select(PPATMaster).where(PPATMaster.id.in_(eff_ppat_ids))).all())
-            if len(found) != len(set(eff_ppat_ids)) or any(p.assigned_section_id != user.section_id for p in found):
-                raise HTTPException(status_code=403, detail="PPAT di luar naungan Seksi Pengawasan Anda.")
         stmt = stmt.where(PPATTransaction.ppat_id.in_(eff_ppat_ids))
 
     eff_jenis = _parse_str_csv(jenis_codes)
@@ -176,6 +215,7 @@ def _build_active_tx_filter_stmt(
                 PPATTransaction.pembeli_nama.ilike(pat),
                 PPATTransaction.nop.ilike(pat),
                 PPATTransaction.ntpn.ilike(pat),
+                PPATTransaction.jenis_nomor_hak.ilike(pat),
                 PPATTransaction.objek_kec.ilike(pat),
                 PPATMaster.nama_notaris.ilike(pat),
                 PPATMaster.nik_notaris.ilike(pat),
@@ -256,6 +296,7 @@ def dashboard_summary(
     months: str | None = Query(None),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
+    ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
     objek_kec: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
@@ -265,6 +306,9 @@ def dashboard_summary(
     eff_months = _parse_int_csv(months, "months")
     if not eff_months and month is not None:
         eff_months = [month]
+    eff_ppat_ids = _parse_int_csv(ppat_ids, "ppat_ids")
+    if not eff_ppat_ids and ppat_id is not None:
+        eff_ppat_ids = [ppat_id]
 
     agg_stmt = _build_active_tx_filter_stmt(
         select(*_tx_agg_columns()).join(PPATMaster, PPATTransaction.ppat_id == PPATMaster.id),
@@ -277,6 +321,7 @@ def dashboard_summary(
         jenis_transaksi_code,
         objek_kec,
         months=months,
+        ppat_ids=ppat_ids,
     )
     (
         total_akta,
@@ -298,8 +343,8 @@ def dashboard_summary(
 
     ppat_stmt = select(PPATMaster.id).where(PPATMaster.status != "INACTIVE")
     ppat_stmt = _filter_sections(ppat_stmt, eff_scope)
-    if ppat_id is not None:
-        ppat_stmt = ppat_stmt.where(PPATMaster.id == ppat_id)
+    if eff_ppat_ids:
+        ppat_stmt = ppat_stmt.where(PPATMaster.id.in_(eff_ppat_ids))
     scoped_ids = list(db.scalars(ppat_stmt).all())
 
     reported_count = 0
@@ -336,6 +381,7 @@ def dashboard_summary(
             ppat_id,
             jenis_transaksi_code,
             objek_kec,
+            ppat_ids=ppat_ids,
         )
         pa, pn, ps = db.execute(prior_stmt).one()
         prior_akta, prior_nilai, prior_setoran = int(pa or 0), float(pn or 0), float(ps or 0)
@@ -401,6 +447,7 @@ def dashboard_trends(
     year: int = Query(2026),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
+    ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
     objek_kec: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
@@ -423,6 +470,7 @@ def dashboard_trends(
         ppat_id,
         jenis_transaksi_code,
         objek_kec,
+        ppat_ids=ppat_ids,
     ).group_by(PPATTransaction.period_month)
     by_month = {int(row[0]): row for row in db.execute(stmt).all()}
 
@@ -451,6 +499,7 @@ def dashboard_breakdown(
     months: str | None = Query(None),
     section_id: str | None = Query(None),
     ppat_id: int | None = Query(None),
+    ppat_ids: str | None = Query(None),
     jenis_transaksi_code: str | None = Query(None),
     objek_kec: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
@@ -478,6 +527,7 @@ def dashboard_breakdown(
             jenis_transaksi_code,
             objek_kec,
             months=months,
+            ppat_ids=ppat_ids,
         ).group_by(*group_cols)
         n = len(select_cols)
         items = []
@@ -559,14 +609,22 @@ def dashboard_breakdown(
 def dashboard_compliance(
     year: int = Query(2026),
     section_id: str | None = Query(None),
+    ppat_ids: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
     eff_scope = _resolve_section_scope(user, section_id)
-    stmt = select(PPATMaster).options(joinedload(PPATMaster.assigned_section)).where(PPATMaster.status != "INACTIVE")
+    stmt = (
+        select(PPATMaster)
+        .options(joinedload(PPATMaster.assigned_section), joinedload(PPATMaster.assigned_ar))
+        .where(PPATMaster.status != "INACTIVE")
+    )
     stmt = _filter_sections(stmt, eff_scope)
+    eff_ppat_ids = _parse_int_csv(ppat_ids, "ppat_ids")
+    if eff_ppat_ids:
+        stmt = stmt.where(PPATMaster.id.in_(eff_ppat_ids))
     ppats = list(db.scalars(stmt.order_by(PPATMaster.id.asc())).all())
-    ppat_ids = [p.id for p in ppats]
+    ppat_ids_list = [p.id for p in ppats]
     batches = (
         list(
             db.scalars(
@@ -574,18 +632,45 @@ def dashboard_compliance(
                     ReportBatch.status == "COMMITTED",
                     ReportBatch.is_active_version.is_(True),
                     ReportBatch.period_year == year,
-                    ReportBatch.ppat_id.in_(ppat_ids),
+                    ReportBatch.ppat_id.in_(ppat_ids_list),
                 )
             ).all()
         )
-        if ppat_ids
+        if ppat_ids_list
         else []
     )
     by_key = {(b.ppat_id, b.period_month): b for b in batches}
 
+    jenis_by_ppat: dict[int, list[dict[str, Any]]] = {}
+    if ppat_ids_list:
+        j_stmt = (
+            select(
+                PPATTransaction.ppat_id,
+                PPATTransaction.jenis_transaksi_code,
+                func.count(PPATTransaction.id),
+            )
+            .where(
+                PPATTransaction.is_active_version.is_(True),
+                PPATTransaction.period_year == year,
+                PPATTransaction.ppat_id.in_(ppat_ids_list),
+            )
+            .group_by(PPATTransaction.ppat_id, PPATTransaction.jenis_transaksi_code)
+        )
+        for pid, code, cnt in db.execute(j_stmt).all():
+            jenis_by_ppat.setdefault(int(pid), []).append(
+                {
+                    "code": code,
+                    "label": JENIS_TRANSAKSI_LABELS.get(code, code),
+                    "count": int(cnt),
+                }
+            )
+        for items in jenis_by_ppat.values():
+            items.sort(key=lambda x: x["count"], reverse=True)
+
     out = []
     for p in ppats:
         reported = 0
+        total_akta_year = 0
         months = []
         for m in range(1, 13):
             b = by_key.get((p.id, m))
@@ -593,6 +678,7 @@ def dashboard_compliance(
                 months.append({"month": m, "status": "MISSING", "batch_id": None, "version_no": None, "akta_count": 0, "anomaly_count": 0})
             else:
                 reported += 1
+                total_akta_year += int(b.total_rows or 0)
                 anom = b.anomaly_below_njop + b.anomaly_missing_ntpn + b.anomaly_tax_mismatch + b.anomaly_out_of_period
                 months.append({
                     "month": m,
@@ -607,7 +693,11 @@ def dashboard_compliance(
             "nik_notaris": p.nik_notaris,
             "nama_notaris": p.nama_notaris,
             "section_name": p.assigned_section.name if p.assigned_section else None,
+            "ar_name": p.assigned_ar.nama if p.assigned_ar else None,
+            "kabupaten": p.kabupaten,
             "reported_months": reported,
+            "total_akta_year": total_akta_year,
+            "jenis_breakdown": jenis_by_ppat.get(p.id, []),
             "months": months,
         })
     return out
@@ -706,6 +796,100 @@ def list_transactions(
     }
 
 
+@router.patch("/transactions/{tx_id}")
+def update_transaction(
+    tx_id: int,
+    payload: TransactionUpdateRequest,
+    request: Request,
+    user: User = Depends(require_roles("PKD")),
+    db: Session = Depends(get_db),
+):
+    tx = db.scalar(
+        select(PPATTransaction)
+        .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
+        .where(PPATTransaction.id == tx_id)
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaksi akta tidak ditemukan.")
+
+    fields = payload.model_fields_set
+    nullable_fields = {
+        "penjual_npwp_nik", "pembeli_npwp_nik", "jenis_nomor_hak",
+        "objek_alamat", "objek_desa_kel", "objek_kec", "nop",
+        "ntpn", "tgl_penyetoran", "keterangan",
+    }
+    for attr in (
+        "no_akta", "tgl_akta", "penjual_nama", "penjual_npwp_nik",
+        "pembeli_nama", "pembeli_npwp_nik", "jenis_nomor_hak",
+        "objek_alamat", "objek_desa_kel", "objek_kec",
+        "luas_tanah_m2", "luas_bangunan_m2", "nop",
+        "njop_tanah", "njop_bangunan", "nilai_pengalihan",
+        "ntpn", "tgl_penyetoran", "jumlah_setoran", "keterangan",
+    ):
+        if attr in fields:
+            val = getattr(payload, attr)
+            if attr in ("penjual_npwp_nik", "pembeli_npwp_nik"):
+                val = clean_tax_id(val) if val else None
+            elif isinstance(val, str):
+                val = val.strip() or None
+            if val is not None or attr in nullable_fields:
+                setattr(tx, attr, val)
+
+    if "jenis_transaksi_code" in fields and payload.jenis_transaksi_code:
+        code = payload.jenis_transaksi_code.strip().upper()
+        tx.jenis_transaksi_code = code
+        tx.jenis_transaksi = (payload.jenis_transaksi or "").strip() or JENIS_TRANSAKSI_LABELS.get(code, code)
+    elif "jenis_transaksi" in fields and payload.jenis_transaksi:
+        tx.jenis_transaksi = payload.jenis_transaksi.strip()
+
+    tpl = db.scalar(select(MappingTemplate).where(MappingTemplate.is_default.is_(True)))
+    pph_rate = float(tpl.pph_rate_pct) if tpl else 2.5
+    pph_tol = float(tpl.pph_tolerance_pct) if tpl else 0.05
+    exempt_set = {c.upper() for c in (tpl.ntpn_exempt_codes_json if tpl else ["APHT", "WARIS"])}
+
+    tx.total_njop = float(tx.njop_tanah or 0) + float(tx.njop_bangunan or 0)
+    nilai = float(tx.nilai_pengalihan or 0)
+    setoran = float(tx.jumlah_setoran or 0)
+    tx.tax_ratio_pct = round((setoran / nilai) * 100, 4) if (nilai > 0 and setoran > 0) else None
+    is_exempt = tx.jenis_transaksi_code.upper() in exempt_set
+    tx.flag_below_njop = tx.total_njop > 0 and nilai < tx.total_njop
+    tx.flag_missing_ntpn = (not tx.ntpn) and (not is_exempt)
+    tx.flag_tax_rate_mismatch = (tx.tax_ratio_pct is not None) and (abs(tx.tax_ratio_pct - pph_rate) > pph_tol)
+    tx.flag_out_of_period = False
+    if tx.tgl_akta and len(tx.tgl_akta) >= 7:
+        try:
+            y_akta, m_akta = int(tx.tgl_akta[:4]), int(tx.tgl_akta[5:7])
+            tx.flag_out_of_period = (y_akta != tx.period_year) or (m_akta != tx.period_month)
+        except ValueError:
+            pass
+    tx.has_anomaly = bool(tx.flag_below_njop or tx.flag_missing_ntpn or tx.flag_tax_rate_mismatch or tx.flag_out_of_period)
+
+    db.flush()
+    batch = db.get(ReportBatch, tx.batch_id)
+    if batch:
+        b_rows = list(db.scalars(select(PPATTransaction).where(PPATTransaction.batch_id == batch.id)).all())
+        batch.anomaly_below_njop = sum(1 for r in b_rows if r.flag_below_njop)
+        batch.anomaly_missing_ntpn = sum(1 for r in b_rows if r.flag_missing_ntpn)
+        batch.anomaly_tax_mismatch = sum(1 for r in b_rows if r.flag_tax_rate_mismatch)
+        batch.anomaly_out_of_period = sum(1 for r in b_rows if r.flag_out_of_period)
+        batch.warning_count = (
+            batch.anomaly_below_njop + batch.anomaly_missing_ntpn + batch.anomaly_tax_mismatch + batch.anomaly_out_of_period
+        )
+        batch.total_nilai_pengalihan = sum(float(r.nilai_pengalihan or 0) for r in b_rows)
+        batch.total_njop = sum(float(r.total_njop or 0) for r in b_rows)
+        batch.total_setoran = sum(float(r.jumlah_setoran or 0) for r in b_rows)
+
+    record_audit(db, user, "TRANSACTION_EDIT", "PPAT_TRANSACTION", str(tx.id), f"Edit transaksi akta {tx.no_akta} (PPAT {tx.ppat.nama_notaris})", get_client_ip(request))
+    db.commit()
+    loaded = db.scalar(
+        select(PPATTransaction)
+        .options(joinedload(PPATTransaction.ppat).joinedload(PPATMaster.assigned_section))
+        .where(PPATTransaction.id == tx.id)
+    )
+    assert loaded is not None
+    return serialize_transaction(loaded)
+
+
 @router.get("/transactions/export")
 def export_transactions(
     request: Request,
@@ -737,8 +921,49 @@ def export_transactions(
         anomaly_types=anomaly_types, date_from=date_from, date_to=date_to,
         min_nilai=min_nilai, max_nilai=max_nilai, tx_ids=tx_ids,
     )
-    scope_slug = (user.section.name if (user.role == "PENGAWASAN" and user.section) else "KPP734_Global").replace(" ", "_")
-    period_slug = f"{year}_{month:02d}" if month else str(year)
+    eff_months = sorted(set(_parse_int_csv(months, "months")))
+    if not eff_months and month is not None:
+        eff_months = [month]
+    eff_ppat_filter = _parse_int_csv(ppat_ids, "ppat_ids")
+    if not eff_ppat_filter and ppat_id is not None:
+        eff_ppat_filter = [ppat_id]
+
+    eff_sec_scope = _resolve_section_scope(user, section_id)
+    non_null_secs = [sid for sid in eff_sec_scope if sid is not None]
+    if len(eff_ppat_filter) == 1:
+        sole_ppat = db.get(PPATMaster, eff_ppat_filter[0])
+        base_scope = sole_ppat.nama_notaris if sole_ppat else f"PPAT_{eff_ppat_filter[0]}"
+    elif user.role == "PENGAWASAN" and user.section:
+        base_scope = user.section.name
+    elif len(non_null_secs) == 1 and None not in eff_sec_scope:
+        sec_obj = db.get(Section, non_null_secs[0])
+        base_scope = sec_obj.name if sec_obj else f"Seksi_{non_null_secs[0]}"
+    else:
+        base_scope = "KPP734_Global"
+    import re as _re
+    scope_slug = _re.sub(r"[^A-Za-z0-9]+", "_", base_scope).strip("_")[:36] or "KPP734"
+
+    # Compute BULAN LAPORAN label & filename period slug (e.g. Jan–Feb when months=1,2)
+    label_months = list(eff_months)
+    if not label_months and tx_ids:
+        row_months = sorted({r.period_month for r in rows if r.period_month})
+        if 0 < len(row_months) < 12:
+            label_months = row_months
+
+    if len(label_months) == 1:
+        excel_period_label = month_label(label_months[0])
+        period_slug = f"{year}_{label_months[0]:02d}"
+    elif len(label_months) > 1 and len(label_months) < 12:
+        contiguous = label_months == list(range(label_months[0], label_months[-1] + 1))
+        if contiguous:
+            excel_period_label = f"{MONTH_SHORT_ID[label_months[0] - 1]}–{MONTH_SHORT_ID[label_months[-1] - 1]}"
+            period_slug = f"{year}_{MONTH_SHORT_ID[label_months[0] - 1]}-{MONTH_SHORT_ID[label_months[-1] - 1]}"
+        else:
+            excel_period_label = ", ".join(MONTH_SHORT_ID[m - 1] for m in label_months)
+            period_slug = f"{year}_{'_'.join(f'{m:02d}' for m in label_months)}"
+    else:
+        excel_period_label = "Semua Bulan"
+        period_slug = str(year)
     filename = f"Transaksi_PPAT_{scope_slug}_{period_slug}.{format}"
 
     record_audit(db, user, "DATA_EXPORT", "TRANSACTIONS", scope_slug, f"Ekspor {len(rows)} baris transaksi olahan ke {filename}", get_client_ip(request))
@@ -760,6 +985,7 @@ def export_transactions(
             "pembeli_alamat": r.pembeli_alamat or "",
             "pembeli_desa_kel": r.pembeli_desa_kel or "",
             "pembeli_kec": r.pembeli_kec or "",
+            "jenis_nomor_hak": r.jenis_nomor_hak or "",
             "objek_alamat": r.objek_alamat or "",
             "objek_desa_kel": r.objek_desa_kel or "",
             "objek_kec": r.objek_kec or "",
@@ -782,6 +1008,7 @@ def export_transactions(
             "NO.", "NO. AKTA", "TGL AKTA", "JENIS TRANSAKSI",
             "PENJUAL NAMA", "PENJUAL NPWP/NIK", "PENJUAL ALAMAT", "PENJUAL DESA/KEL", "PENJUAL KEC",
             "PEMBELI NAMA", "PEMBELI NPWP/NIK", "PEMBELI ALAMAT", "PEMBELI DESA/KEL", "PEMBELI KEC",
+            "JENIS DAN NOMOR HAK",
             "ALAMAT TANAH/BANGUNAN", "DESA/KEL TANAH BANGUNAN", "KEC TANAH BANGUNAN",
             "LUAS TANAH", "LUAS BANGUNAN", "NOP", "NJOP TANAH", "NJOP BANGUNAN",
             "NILAI PENGALIHAN", "NTPN", "TGL PENYETORAN", "JUMLAH", "KET",
@@ -809,6 +1036,7 @@ def export_transactions(
                 sanitize_spreadsheet_text(d["pembeli_alamat"]),
                 sanitize_spreadsheet_text(d["pembeli_desa_kel"]),
                 sanitize_spreadsheet_text(d["pembeli_kec"]),
+                sanitize_spreadsheet_text(d["jenis_nomor_hak"]),
                 sanitize_spreadsheet_text(d["objek_alamat"]),
                 sanitize_spreadsheet_text(d["objek_desa_kel"]),
                 sanitize_spreadsheet_text(d["objek_kec"]),
@@ -850,8 +1078,8 @@ def export_transactions(
             }
         )
 
-    if not sheets and ppat_id is not None:
-        picked = db.get(PPATMaster, ppat_id)
+    if not sheets and eff_ppat_filter:
+        picked = db.get(PPATMaster, eff_ppat_filter[0])
         if picked:
             sheets.append(
                 {
@@ -863,8 +1091,9 @@ def export_transactions(
 
     xlsx_bytes = build_ppat_sheets_excel_bytes(
         sheets=sheets,
-        period_month=month,
+        period_month=label_months[0] if len(label_months) == 1 else month,
         period_year=year,
+        period_label=excel_period_label,
     )
     return StreamingResponse(
         io.BytesIO(xlsx_bytes),

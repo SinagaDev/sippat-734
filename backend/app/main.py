@@ -3,13 +3,49 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from .config import settings
 from .database import Base, SessionLocal, active_db_mode, engine
 from .models import PPATTransaction
 from .routes import admin, analytics, auth, uploads
 from .seed import ensure_seed_data
+
+
+def _ensure_schema_columns() -> None:
+    """Safely add new nullable columns on existing SQLite or MySQL/MariaDB tables."""
+    inspector = inspect(engine)
+    dialect = engine.dialect.name
+    is_mysql = dialect in ("mysql", "mariadb")
+    migrations: list[tuple[str, str, str]] = [
+        ("ar_master", "user_id", "INT NULL" if is_mysql else "INTEGER NULL"),
+        ("wp_master", "npwp16", "VARCHAR(32) NULL"),
+        ("wp_master", "nik", "VARCHAR(32) NULL"),
+        ("wp_master", "kelurahan", "VARCHAR(120) NULL"),
+        ("wp_master", "kecamatan", "VARCHAR(120) NULL"),
+        ("wp_master", "status_wp", "VARCHAR(40) NULL"),
+        ("wp_master", "jenis_wp", "VARCHAR(40) NULL"),
+        ("wp_master", "nip_ar_raw", "VARCHAR(30) NULL"),
+        ("wp_master", "nama_ar_raw", "VARCHAR(150) NULL"),
+        ("ppat_master", "kabupaten", "VARCHAR(60) NULL"),
+        ("ppat_master", "assigned_ar_id", "INT NULL" if is_mysql else "INTEGER NULL"),
+        ("report_batches", "letter_pdf_filename", "VARCHAR(255) NULL"),
+        ("report_batches", "letter_pdf_stored_path", "VARCHAR(500) NULL"),
+        ("report_batches", "letter_pdf_size_bytes", "BIGINT NULL"),
+        ("report_batches", "letter_pdf_sha256", "VARCHAR(64) NULL"),
+        ("ppat_transactions", "jenis_nomor_hak", "VARCHAR(160) NULL"),
+    ]
+    tables = set(inspector.get_table_names())
+    cols_cache: dict[str, set[str]] = {}
+    with engine.begin() as conn:
+        for table, col, sql_type in migrations:
+            if table not in tables:
+                continue
+            if table not in cols_cache:
+                cols_cache[table] = {c["name"] for c in inspector.get_columns(table)}
+            if col not in cols_cache[table]:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}"))
+                cols_cache[table].add(col)
 
 
 def _ensure_transaction_indexes() -> None:
@@ -33,6 +69,7 @@ async def lifespan(_app: FastAPI):
             )
     settings.raw_upload_path.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    _ensure_schema_columns()
     _ensure_transaction_indexes()
     with SessionLocal() as db:
         ensure_seed_data(db)
@@ -42,7 +79,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SIPPAT 734 API — KPP Pratama Batulicin",
-    version="1.2.5",
+    version="1.2.6",
     docs_url="/docs" if settings.APP_ENV != "production" else None,
     redoc_url=None,
     lifespan=lifespan,

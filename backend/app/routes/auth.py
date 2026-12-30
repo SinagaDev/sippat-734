@@ -199,7 +199,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         ppats = list(
             db.scalars(
                 select(PPATMaster)
-                .options(joinedload(PPATMaster.assigned_section))
+                .options(joinedload(PPATMaster.assigned_section), joinedload(PPATMaster.assigned_ar))
                 .where(PPATMaster.assigned_section_id == user.section_id)
                 .order_by(PPATMaster.id.asc())
             ).all()
@@ -239,7 +239,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     # PKD administrator — full visibility
     sections = list(db.scalars(select(Section).order_by(Section.id.asc())).all())
     users = list(db.scalars(select(User).options(joinedload(User.section)).order_by(User.id.asc())).all())
-    ppats = list(db.scalars(select(PPATMaster).options(joinedload(PPATMaster.assigned_section)).order_by(PPATMaster.id.asc())).all())
+    ppats = list(db.scalars(select(PPATMaster).options(joinedload(PPATMaster.assigned_section), joinedload(PPATMaster.assigned_ar)).order_by(PPATMaster.id.asc())).all())
     history = list(
         db.scalars(
             select(PPATAssignmentHistory)

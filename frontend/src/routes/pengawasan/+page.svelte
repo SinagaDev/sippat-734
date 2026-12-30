@@ -59,8 +59,13 @@
 	});
 
 	const scopedPpats = $derived(appService.currentUser ? appService.getScopedPpats() : []);
+	let liveCompliance = $state<import('$lib/types').ComplianceRow[]>([]);
 	const complianceRows = $derived(
-		appService.currentUser ? appService.getComplianceMatrix(selectedYear, undefined, selectedPpatId) : []
+		!appService.currentUser
+			? []
+			: appService.isLiveApi
+				? liveCompliance
+				: appService.getComplianceMatrix(selectedYear, undefined, selectedPpatId)
 	);
 
 	let liveSummary = $state<DashboardSummary | null>(null);
@@ -92,14 +97,16 @@
 			appService.fetchTransactions(
 				{ ...f, anomaly_type: 'ALL_ANOMALY' },
 				{ page: 1, pageSize: 5, sortBy: 'nilai_pengalihan', sortDir: 'desc' }
-			)
+			),
+			appService.fetchCompliance(f.year, [], f.ppat_id ? [f.ppat_id] : [])
 		])
-			.then(([sum, tr, br, anom]) => {
+			.then(([sum, tr, br, anom, comp]) => {
 				if (seq !== fetchSeq) return;
 				liveSummary = sum;
 				liveTrends = tr;
 				liveBreakdowns = br;
 				livePriorityAnomalies = anom;
+				liveCompliance = comp;
 			})
 			.catch(() => null);
 	});
@@ -179,7 +186,7 @@
 
 		return {
 			animationDuration: 220,
-			grid: { top: 16, right: 16, bottom: 28, left: 68 },
+			grid: { top: 16, right: 16, bottom: 28, left: 84 },
 			tooltip: {
 				trigger: 'axis',
 				confine: true,
