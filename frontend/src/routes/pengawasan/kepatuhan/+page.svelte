@@ -24,10 +24,39 @@
 			? `${MONTH_SHORT_ID[Math.min(...months) - 1]}–${MONTH_SHORT_ID[Math.max(...months) - 1]} ${year}`
 			: periodLabel(month, year)
 	);
-	const rows = $derived(appService.currentUser ? appService.getComplianceMatrix(year, sections, ppat).filter((r) => !ppatList.length || ppatList.includes(r.ppat_id)).map((row) => {
-		const reports = row.months.filter((m) => (!months.length || months.includes(m.month)) && m.status !== 'MISSING');
-		return { ...row, reported: reports.length > 0, count: reports.reduce((n, m) => n + m.akta_count, 0) };
-	}) : []);
+	let liveRows = $state<import('$lib/types').ComplianceRow[]>([]);
+	let complianceSeq = 0;
+
+	$effect(() => {
+		if (!appService.isLiveApi || !appService.currentUser) return;
+		const seq = ++complianceSeq;
+		appService
+			.fetchCompliance(year, sections, ppatList)
+			.then((res) => {
+				if (seq === complianceSeq) liveRows = res;
+			})
+			.catch(() => null);
+	});
+
+	const rows = $derived(
+		!appService.currentUser
+			? []
+			: (appService.isLiveApi
+					? liveRows
+					: appService.getComplianceMatrix(year, sections, ppat)
+				)
+					.filter((r) => !ppatList.length || ppatList.includes(r.ppat_id))
+					.map((row) => {
+						const reports = row.months.filter(
+							(m) => (!months.length || months.includes(m.month)) && m.status !== 'MISSING'
+						);
+						return {
+							...row,
+							reported: reports.length > 0,
+							count: reports.reduce((n, m) => n + m.akta_count, 0)
+						};
+					})
+	);
 	const reported = $derived(rows.filter((row) => row.reported).length);
 	let status = $state('all');
 	const visible = $derived(rows.filter((row) => status === 'all' || row.reported === (status === 'reported')));

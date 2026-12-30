@@ -90,6 +90,13 @@
 		if (!appService.isLiveApi || !appService.currentUser) return;
 		const f = { ...filter, months: filter.months ? [...filter.months] : undefined };
 		const seq = ++fetchSeq;
+		appService
+			.fetchCompliance(f.year, [], f.ppat_id ? [f.ppat_id] : [])
+			.then((comp) => {
+				if (seq !== fetchSeq) return;
+				liveCompliance = comp;
+			})
+			.catch(() => null);
 		Promise.all([
 			appService.fetchDashboardSummary(f),
 			appService.fetchMonthlyTrends(f),
@@ -97,16 +104,14 @@
 			appService.fetchTransactions(
 				{ ...f, anomaly_type: 'ALL_ANOMALY' },
 				{ page: 1, pageSize: 5, sortBy: 'nilai_pengalihan', sortDir: 'desc' }
-			),
-			appService.fetchCompliance(f.year, [], f.ppat_id ? [f.ppat_id] : [])
+			)
 		])
-			.then(([sum, tr, br, anom, comp]) => {
+			.then(([sum, tr, br, anom]) => {
 				if (seq !== fetchSeq) return;
 				liveSummary = sum;
 				liveTrends = tr;
 				liveBreakdowns = br;
 				livePriorityAnomalies = anom;
-				liveCompliance = comp;
 			})
 			.catch(() => null);
 	});
@@ -756,4 +761,17 @@
 			</div>
 		{/if}
 	</section>
+{:else if complianceRows.length > 0}
+	<div style="margin-bottom: var(--gap);">
+		<ComplianceMatrix
+			rows={complianceRows}
+			year={selectedYear}
+			{selectedMonth}
+			showSection={appService.currentUser?.role === 'PKD'}
+			onSelectCell={(ppatId, month) => {
+				selectedPpatId = ppatId;
+				selectedMonths = [month];
+			}}
+		/>
+	</div>
 {/if}
