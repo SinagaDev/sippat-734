@@ -525,7 +525,7 @@
 	</div>
 
 	<!-- ROW 1: MONTHLY TREND (8 COLS) + ANOMALY AUDIT BREAKDOWN (4 COLS) -->
-	<div class="app-grid" style="margin-bottom: var(--gap);">
+	<div class="app-grid dash-rise" style="--d: 140ms; margin-bottom: var(--gap);">
 		<section class="panel" style="grid-column: span 8;">
 			<div class="panel-header">
 				<div>
@@ -647,7 +647,7 @@
 	</div>
 
 	<!-- ROW 2: NILAI PENGALIHAN VS NJOP BY KECAMATAN (7 COLS) + JENIS TRANSAKSI SHARE LIST (5 COLS) -->
-	<div class="app-grid" style="margin-bottom: var(--gap);">
+	<div class="app-grid dash-rise" style="--d: 140ms; margin-bottom: var(--gap);">
 		<section class="panel" style="grid-column: span 7;">
 			<div class="panel-header">
 				<div>
@@ -723,7 +723,7 @@
 	</div>
 
 	<!-- ROW 3: SIGNATURE ELEMENT — COMPLIANCE MATRIX -->
-	<div style="margin-bottom: var(--gap);">
+	<div class="dash-rise" style="--d: 240ms; margin-bottom: var(--gap);">
 		<ComplianceMatrix
 			rows={complianceRows}
 			year={selectedYear}

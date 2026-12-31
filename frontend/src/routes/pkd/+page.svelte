@@ -548,7 +548,7 @@
 	</div>
 
 	<!-- ROW 1: MONTHLY TREND (SETORAN NTPN / NILAI PENGALIHAN / AKTA) + ANOMALY BREAKDOWN -->
-	<div class="app-grid" style="margin-bottom: var(--gap);">
+	<div class="app-grid dash-rise" style="--d: 140ms; margin-bottom: var(--gap);">
 		<section class="panel" style="grid-column: span 8;">
 			<div class="panel-header">
 				<div>
@@ -670,7 +670,7 @@
 	</div>
 
 	<!-- ROW 2: PER-SECTION & PER-PPAT COMPARISON (SETORAN NTPN VS NILAI PENGALIHAN) -->
-	<div class="app-grid" style="margin-bottom: var(--gap);">
+	<div class="app-grid dash-rise" style="--d: 140ms; margin-bottom: var(--gap);">
 		<section class="panel" style="grid-column: span 7;">
 			<div class="panel-header">
 				<div>
@@ -758,13 +758,15 @@
 		</section>
 	</div>
 
-	<ComplianceMatrix
-		rows={complianceRows}
-		year={selectedYear}
-		{selectedMonth}
-		showSection={true}
-		sectionIds={selectedSection}
-		ppatIds={selectedPpatIds}
-		onSelectCell={(ppat_id, month) => goto(detailUrl({ ...filter, ppat_id, month, months: [month] }))}
-	/>
+	<div class="dash-rise" style="--d: 240ms;">
+		<ComplianceMatrix
+			rows={complianceRows}
+			year={selectedYear}
+			{selectedMonth}
+			showSection={true}
+			sectionIds={selectedSection}
+			ppatIds={selectedPpatIds}
+			onSelectCell={(ppat_id, month) => goto(detailUrl({ ...filter, ppat_id, month, months: [month] }))}
+		/>
+	</div>
 {/if}
