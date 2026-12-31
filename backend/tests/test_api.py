@@ -1284,6 +1284,7 @@ def test_audit_hardening_templates_exports_password_and_manual_edit(client: Test
         json={"current_password": "batulicin734", "new_password": "newpassword123"},
     )
     assert ok_pw.status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 401
     assert client.post(
         "/api/v1/auth/login",
         json={"username": "pengawasan4", "password": "newpassword123"},

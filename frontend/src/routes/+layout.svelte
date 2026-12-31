@@ -36,6 +36,9 @@
 			pwCurrent = '';
 			pwNew = '';
 			pwConfirm = '';
+			await appService.logout();
+			appService.showToast('Password berhasil diperbarui. Silakan masuk kembali dengan password baru.', 'success');
+			await goto('/login');
 		} catch (err) {
 			pwError = err instanceof Error ? err.message : 'Gagal mengganti password.';
 		} finally {

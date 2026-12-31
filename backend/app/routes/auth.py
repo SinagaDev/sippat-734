@@ -163,6 +163,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 def change_password(
     payload: ChangePasswordRequest,
     request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -182,6 +183,7 @@ def change_password(
         get_client_ip(request),
     )
     db.commit()
+    clear_session_cookie(response)
     return {"ok": True}
 
 
