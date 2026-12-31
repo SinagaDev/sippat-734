@@ -741,6 +741,8 @@ def _compute_compliance_rows(
                 PPATTransaction.ppat_id,
                 PPATTransaction.jenis_transaksi_code,
                 func.count(PPATTransaction.id),
+                func.coalesce(func.sum(PPATTransaction.nilai_pengalihan), 0),
+                func.coalesce(func.sum(PPATTransaction.jumlah_setoran), 0),
             )
             .where(
                 PPATTransaction.is_active_version.is_(True),
@@ -749,12 +751,14 @@ def _compute_compliance_rows(
             )
             .group_by(PPATTransaction.ppat_id, PPATTransaction.jenis_transaksi_code)
         )
-        for pid, code, cnt in db.execute(j_stmt).all():
+        for pid, code, cnt, sum_nilai, sum_setoran in db.execute(j_stmt).all():
             jenis_by_ppat.setdefault(int(pid), []).append(
                 {
                     "code": code,
                     "label": JENIS_TRANSAKSI_LABELS.get(code, code),
                     "count": int(cnt),
+                    "nilai_pengalihan": float(sum_nilai or 0),
+                    "total_setoran": float(sum_setoran or 0),
                 }
             )
         # Merge manual counts from PDF-only batches (no Excel transaction rows yet)
@@ -788,6 +792,8 @@ def _compute_compliance_rows(
                         "code": code,
                         "label": JENIS_TRANSAKSI_LABELS.get(code, code),
                         "count": c_int,
+                        "nilai_pengalihan": 0.0,
+                        "total_setoran": 0.0,
                     }
                     jenis_by_ppat[int(b.ppat_id)].append(entry)
                     bucket[code] = entry
@@ -798,14 +804,29 @@ def _compute_compliance_rows(
     for p in ppats:
         reported = 0
         total_akta_year = 0
+        total_nilai_year = 0.0
+        total_setoran_year = 0.0
         months = []
         for m in range(1, 13):
             b = by_key.get((p.id, m))
             if not b:
-                months.append({"month": m, "status": "MISSING", "batch_id": None, "version_no": None, "akta_count": 0, "anomaly_count": 0})
+                months.append({
+                    "month": m,
+                    "status": "MISSING",
+                    "batch_id": None,
+                    "version_no": None,
+                    "akta_count": 0,
+                    "anomaly_count": 0,
+                    "nilai_pengalihan": 0.0,
+                    "total_setoran": 0.0,
+                })
             else:
                 reported += 1
                 total_akta_year += int(b.total_rows or 0)
+                b_nilai = float(b.total_nilai_pengalihan or 0)
+                b_setoran = float(b.total_setoran or 0)
+                total_nilai_year += b_nilai
+                total_setoran_year += b_setoran
                 anom = b.anomaly_below_njop + b.anomaly_missing_ntpn + b.anomaly_tax_mismatch + b.anomaly_out_of_period
                 months.append({
                     "month": m,
@@ -814,6 +835,8 @@ def _compute_compliance_rows(
                     "version_no": 1,
                     "akta_count": b.total_rows,
                     "anomaly_count": anom,
+                    "nilai_pengalihan": b_nilai,
+                    "total_setoran": b_setoran,
                 })
         out.append({
             "ppat_id": p.id,
@@ -824,6 +847,8 @@ def _compute_compliance_rows(
             "kabupaten": p.kabupaten,
             "reported_months": reported,
             "total_akta_year": total_akta_year,
+            "total_nilai_pengalihan": total_nilai_year,
+            "total_setoran": total_setoran_year,
             "jenis_breakdown": jenis_by_ppat.get(p.id, []),
             "months": months,
         })
@@ -908,7 +933,9 @@ def export_compliance_excel(
     month_end = month_start + 11
     col_bulan_lapor = month_end + 1
     col_total_akta = month_end + 2
-    jenis_start = col_total_akta + 1
+    col_nilai = month_end + 3
+    col_setoran = month_end + 4
+    jenis_start = col_setoran + 1
     jenis_end = jenis_start + len(jenis_codes) - 1
     last_col = jenis_end
     last_letter = get_column_letter(last_col)
@@ -959,7 +986,12 @@ def export_compliance_excel(
         sub_c.alignment = align_c
         sub_c.border = border_cell
 
-    for col, label in ((col_bulan_lapor, "Bulan\nLapor"), (col_total_akta, "Total\nAkta")):
+    for col, label in (
+        (col_bulan_lapor, "Bulan\nLapor"),
+        (col_total_akta, "Total\nAkta"),
+        (col_nilai, "Nilai\nPengalihan (Rp)"),
+        (col_setoran, "Setoran\nNTPN (Rp)"),
+    ):
         ws.merge_cells(start_row=4, start_column=col, end_row=5, end_column=col)
         c = ws.cell(row=4, column=col, value=label)
         c.fill = navy_fill
@@ -1037,6 +1069,20 @@ def export_compliance_excel(
         ct.number_format = "#,##0"
         ct.border = border_cell
 
+        cn = ws.cell(row=row_num, column=col_nilai, value=float(r.get("total_nilai_pengalihan") or 0))
+        cn.fill = fill_row
+        cn.font = font_bold
+        cn.alignment = align_r
+        cn.number_format = "#,##0"
+        cn.border = border_cell
+
+        cs = ws.cell(row=row_num, column=col_setoran, value=float(r.get("total_setoran") or 0))
+        cs.fill = fill_row
+        cs.font = font_bold
+        cs.alignment = align_r
+        cs.number_format = "#,##0"
+        cs.border = border_cell
+
         j_map = {j["code"]: int(j["count"]) for j in r["jenis_breakdown"]}
         for idx_j, code in enumerate(jenis_codes):
             col = jenis_start + idx_j
@@ -1064,12 +1110,13 @@ def export_compliance_excel(
 
     if rows:
         end_data_row = tot_row - 1
-        for col in [*range(month_start, month_end + 1), col_total_akta, *range(jenis_start, jenis_end + 1)]:
+        right_tot_cols = {col_total_akta, col_nilai, col_setoran}
+        for col in [*range(month_start, month_end + 1), col_total_akta, col_nilai, col_setoran, *range(jenis_start, jenis_end + 1)]:
             ltr = get_column_letter(col)
             c = ws.cell(row=tot_row, column=col, value=f"=SUM({ltr}{start_data_row}:{ltr}{end_data_row})")
             c.fill = total_fill
             c.font = font_total
-            c.alignment = align_r if col == col_total_akta else align_c
+            c.alignment = align_r if col in right_tot_cols else align_c
             c.number_format = "#,##0"
             c.border = border_total
     cb_tot = ws.cell(row=tot_row, column=col_bulan_lapor, value=f"{sum(r['reported_months'] for r in rows)}/{len(rows) * 12}")
@@ -1093,6 +1140,8 @@ def export_compliance_excel(
         ws.column_dimensions[get_column_letter(col)].width = 6.5
     ws.column_dimensions[get_column_letter(col_bulan_lapor)].width = 10
     ws.column_dimensions[get_column_letter(col_total_akta)].width = 10
+    ws.column_dimensions[get_column_letter(col_nilai)].width = 19
+    ws.column_dimensions[get_column_letter(col_setoran)].width = 19
     for idx_j, code in enumerate(jenis_codes):
         col = jenis_start + idx_j
         lbl_len = len(JENIS_TRANSAKSI_LABELS.get(code, code))
@@ -1116,7 +1165,7 @@ def export_compliance_excel(
     d_headers = ["No", "NIK Notaris", "Nama PPAT / Notaris"]
     if show_section:
         d_headers.append("Seksi Pengawasan")
-    d_headers.extend(["AR", "Kabupaten", "Jenis Transaksi", "Jumlah Akta", "Porsi (%)"])
+    d_headers.extend(["AR", "Kabupaten", "Jenis Transaksi", "Jumlah Akta", "Porsi (%)", "Nilai Pengalihan (Rp)", "Setoran NTPN (Rp)"])
     d_last = get_column_letter(len(d_headers))
 
     ws2.merge_cells(f"A1:{d_last}1")
@@ -1149,13 +1198,24 @@ def export_compliance_excel(
     for p_idx, r in enumerate(rows):
         total_p = int(r["total_akta_year"] or 0) or 1
         bg = zebra_fill if p_idx % 2 == 1 else white_fill
-        items = r["jenis_breakdown"] or [{"label": "Belum ada transaksi", "count": 0}]
+        items = r["jenis_breakdown"] or [{"label": "Belum ada transaksi", "count": 0, "nilai_pengalihan": 0.0, "total_setoran": 0.0}]
         for j in items:
             vals: list[Any] = [seq, str(r["nik_notaris"]), r["nama_notaris"]]
             if show_section:
                 vals.append(r["section_name"] or "Belum ditugaskan")
             cnt = int(j["count"] or 0)
-            vals.extend([r["ar_name"] or "—", r["kabupaten"] or "—", j["label"], cnt, cnt / total_p if cnt > 0 else 0.0])
+            nilai_j = float(j.get("nilai_pengalihan") or 0)
+            setoran_j = float(j.get("total_setoran") or 0)
+            vals.extend([
+                r["ar_name"] or "—",
+                r["kabupaten"] or "—",
+                j["label"],
+                cnt,
+                cnt / total_p if cnt > 0 else 0.0,
+                nilai_j,
+                setoran_j,
+            ])
+            n_dcols = len(d_headers)
             for c_i, v in enumerate(vals, start=1):
                 cell = ws2.cell(row=r2, column=c_i, value=v)
                 cell.fill = bg
@@ -1165,10 +1225,10 @@ def export_compliance_excel(
                     cell.alignment = align_c
                     if c_i == 2:
                         cell.number_format = "@"
-                elif c_i == len(d_headers) - 1:
+                elif c_i in (n_dcols - 3, n_dcols - 1, n_dcols):
                     cell.alignment = align_r
                     cell.number_format = "#,##0"
-                elif c_i == len(d_headers):
+                elif c_i == n_dcols - 2:
                     cell.alignment = align_r
                     cell.number_format = "0.00%"
                 else:
@@ -1177,7 +1237,7 @@ def export_compliance_excel(
             r2 += 1
             seq += 1
 
-    d_widths = [5, 19, 30] + ([20] if show_section else []) + [22, 18, 22, 12, 12]
+    d_widths = [5, 19, 30] + ([20] if show_section else []) + [22, 18, 22, 12, 12, 19, 19]
     for i, w in enumerate(d_widths, start=1):
         ws2.column_dimensions[get_column_letter(i)].width = w
     ws2.freeze_panes = "A5"

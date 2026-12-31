@@ -452,56 +452,62 @@
 		onclick={(e) => { if (e.target === e.currentTarget) editingBatch = null; }}
 		onkeydown={(e) => { if (e.key === 'Escape') editingBatch = null; }}
 	>
-		<form class="modal-dialog" style="width: min(460px, 100%);" onsubmit={handleSaveBatchEdit}>
-			<div class="panel-header">
-				<h2 style="font-size: 18px;">Edit batch #{editingBatch.id}</h2>
-				<button type="button" class="btn" onclick={() => (editingBatch = null)}>Tutup</button>
+		<form class="modal-dialog" style="width: min(480px, 100%);" onsubmit={handleSaveBatchEdit}>
+			<div class="modal-head">
+				<div class="modal-head-text">
+					<div class="modal-title-row">
+						<h2 class="modal-title">Edit batch laporan</h2>
+						<span class="modal-id-tag">#{editingBatch.id}</span>
+					</div>
+					<div class="modal-sub">Perbarui identitas PPAT, periode, atau ringkasan manual batch.</div>
+				</div>
+				<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (editingBatch = null)}>
+					<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+					</svg>
+				</button>
 			</div>
-			<div style="display: grid; gap: 12px;">
+			<div class="modal-body">
 				<div class="form-field">
 					<label for="eb-ppat">PPAT / Notaris</label>
-					<select id="eb-ppat" class="control-select" style="width: 100%; height: 40px;" bind:value={editPpatId}>
+					<select id="eb-ppat" class="form-input" bind:value={editPpatId}>
 						{#each appService.db.ppats as p (p.id)}
 							<option value={p.id}>{p.nama_notaris} ({p.nik_notaris})</option>
 						{/each}
 					</select>
 				</div>
-				<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+				<div class="modal-grid-2">
 					<div class="form-field">
-						<label for="eb-month">Bulan Laporan</label>
-						<select id="eb-month" class="control-select" style="width: 100%; height: 40px;" bind:value={editMonth}>
+						<label for="eb-month">Bulan laporan</label>
+						<select id="eb-month" class="form-input" bind:value={editMonth}>
 							{#each MONTH_NAMES_ID as mName, i (mName)}
 								<option value={i + 1}>{mName}</option>
 							{/each}
 						</select>
 					</div>
 					<div class="form-field">
-						<label for="eb-year">Tahun Laporan</label>
+						<label for="eb-year">Tahun laporan</label>
 						<input id="eb-year" class="form-input num" type="number" min="2000" max="2100" required bind:value={editYear} />
 					</div>
 				</div>
 				{#if !hasExcel(editingBatch)}
-					<div style="padding-top: 8px; border-top: 1px solid var(--rule);">
-						<div style="font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px;">
-							Jumlah akta manual (batch PDF saja)
-						</div>
-						<div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;">
-							{#each Object.keys(editManualCounts) as code (code)}
-								<div class="form-field">
-									<label for="eb-mc-{code}">{code}</label>
-									<input id="eb-mc-{code}" class="form-input num" type="number" min="0" step="1" bind:value={editManualCounts[code]} />
-								</div>
-							{/each}
-						</div>
+					<div class="modal-section-label">Jumlah akta manual (batch PDF saja)</div>
+					<div class="modal-grid-2">
+						{#each Object.keys(editManualCounts) as code (code)}
+							<div class="form-field">
+								<label for="eb-mc-{code}">{code}</label>
+								<input id="eb-mc-{code}" class="form-input num" type="number" min="0" step="1" bind:value={editManualCounts[code]} />
+							</div>
+						{/each}
 					</div>
 				{/if}
 				{#if editingBatch.letter_pdf_filename && appService.isLiveApi}
-					<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--raised); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-						<span style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px;" title={editingBatch.letter_pdf_filename}>
-							PDF: <strong>{editingBatch.letter_pdf_filename}</strong>
+					<div class="modal-note" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+						<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px;" title={editingBatch.letter_pdf_filename}>
+							PDF: <strong style="color: var(--text);">{editingBatch.letter_pdf_filename}</strong>
 						</span>
 						<div style="display: flex; gap: 6px; align-items: center;">
-							<label class="btn" style="height: 28px; padding: 0 8px; font-size: 11px; cursor: pointer;">
+							<label class="btn" style="height: 30px; padding: 0 10px; font-size: 12px; cursor: pointer;">
 								Ganti PDF
 								<input
 									type="file"
@@ -522,7 +528,7 @@
 							<button
 								type="button"
 								class="btn btn-danger"
-								style="height: 28px; padding: 0 8px; font-size: 11px;"
+								style="height: 30px; padding: 0 10px; font-size: 12px;"
 								onclick={() => editingBatch && handleDeleteBatchPdf(editingBatch)}
 							>
 								Hapus PDF
@@ -531,7 +537,7 @@
 					</div>
 				{/if}
 			</div>
-			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+			<div class="modal-foot">
 				<button type="button" class="btn" onclick={() => (editingBatch = null)}>Batal</button>
 				<button type="submit" class="btn btn-primary" disabled={editSaving}>
 					{editSaving ? 'Menyimpan…' : 'Simpan perubahan'}
@@ -552,11 +558,33 @@
 		onkeydown={(e) => { if (e.key === 'Escape') deleteTarget = null; }}
 	>
 		<div class="modal-dialog" style="width: min(440px, 100%);">
-			<h2 style="font-size: 18px; margin-bottom: 8px;">Hapus batch #{deleteTarget.id}?</h2>
-			<p style="font-size: 14px; color: var(--muted); margin-bottom: 16px;">
-				Laporan <strong>{deleteTarget.nama_notaris}</strong> ({monthLabel(deleteTarget.period_month)} {deleteTarget.period_year}, {formatInt(deleteTarget.total_rows)} akta) serta file Excel/PDF akan dihapus permanen.
-			</p>
-			<div style="display: flex; justify-content: flex-end; gap: 8px;">
+			<div class="modal-head">
+				<div style="display: flex; align-items: flex-start; gap: 12px; min-width: 0;">
+					<div class="modal-danger-icon" aria-hidden="true">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+							<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6m4-6v6" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+					</div>
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">Hapus batch permanen</h2>
+							<span class="modal-id-tag">#{deleteTarget.id}</span>
+						</div>
+						<div class="modal-sub">Tindakan ini tidak dapat dibatalkan.</div>
+					</div>
+				</div>
+				<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (deleteTarget = null)}>
+					<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+					</svg>
+				</button>
+			</div>
+			<div class="modal-body">
+				<p style="font-size: 14px; color: var(--muted); line-height: 21px;">
+					Laporan <strong style="color: var(--text);">{deleteTarget.nama_notaris}</strong> ({monthLabel(deleteTarget.period_month)} {deleteTarget.period_year}, {formatInt(deleteTarget.total_rows)} akta) serta file Excel/PDF akan dihapus permanen.
+				</p>
+			</div>
+			<div class="modal-foot">
 				<button type="button" class="btn" onclick={() => (deleteTarget = null)}>Batal</button>
 				<button type="button" class="btn btn-danger" onclick={handleConfirmDeleteBatch}>Ya, hapus permanen</button>
 			</div>

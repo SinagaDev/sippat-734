@@ -273,72 +273,93 @@
 		class="modal-backdrop"
 		role="presentation"
 		onclick={(e) => { if (e.target === e.currentTarget) showModal = false; }}
+		onkeydown={(e) => { if (e.key === 'Escape') showModal = false; }}
 	>
-		<form class="modal-dialog" onsubmit={submitAr} style="display: grid; gap: 14px;">
-			<h2 style="font-size: 18px; font-weight: 600;">
-				{editingArId ? `Edit Data AR (#${editingArId})` : 'Tambah Account Representative (AR)'}
-			</h2>
-			{#if errorMsg}
-				<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px;">
-					{errorMsg}
+		<div class="modal-dialog" style="width: min(500px, 100%);" role="dialog" aria-modal="true" aria-label={editingArId ? 'Edit Data AR' : 'Tambah Account Representative'}>
+			<form onsubmit={submitAr}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">{editingArId ? 'Edit Data AR' : 'Tambah AR Baru'}</h2>
+							{#if editingArId}
+								<span class="modal-id-tag">#{editingArId}</span>
+							{/if}
+						</div>
+						<div class="modal-sub">Kelola identitas Account Representative, penempatan seksi, dan tautan akun.</div>
+					</div>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showModal = false)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
 				</div>
-			{/if}
-			<div class="form-field">
-				<label for="mar-nama">Nama lengkap AR</label>
-				<input id="mar-nama" class="form-input" type="text" required bind:value={arNama} />
-			</div>
-			<div class="form-field">
-				<label for="mar-nip">NIP (opsional)</label>
-				<input id="mar-nip" class="form-input mono-id" type="text" bind:value={arNip} />
-			</div>
-			<div class="form-field">
-				<label for="mar-sec">Seksi Pengawasan</label>
-				<select
-					id="mar-sec"
-					class="form-input"
-					value={arSectionId ?? ''}
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						arSectionId = v === '' ? null : Number(v);
-					}}
-				>
-					<option value="">— Pilih seksi —</option>
-					{#each pengawasanSections as sec (sec.id)}
-						<option value={sec.id}>{sec.name} ({sec.code})</option>
-					{/each}
-				</select>
-			</div>
-			<div class="form-field">
-				<label for="mar-user">Tautkan ke akun user (opsional)</label>
-				<select
-					id="mar-user"
-					class="form-input"
-					value={arUserId ?? ''}
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						arUserId = v === '' ? null : Number(v);
-						const u = appService.db.users.find((x) => x.id === arUserId);
-						if (u) {
-							if (!arNama.trim()) arNama = u.full_name;
-							if (!arNip.trim() && u.nip) arNip = u.nip;
-							if (u.section_id) arSectionId = u.section_id;
-						}
-					}}
-				>
-					<option value="">— Belum punya akun / tidak ditautkan —</option>
-					{#each appService.db.users as u (u.id)}
-						<option value={u.id}>{u.username} — {u.full_name} ({u.role})</option>
-					{/each}
-				</select>
-			</div>
-			<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
-				<input type="checkbox" bind:checked={arActive} />
-				<span>AR aktif</span>
-			</label>
-			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
-				<button type="button" class="btn" onclick={() => (showModal = false)}>Batal</button>
-				<button type="submit" class="btn btn-primary">Simpan AR</button>
-			</div>
-		</form>
+
+				<div class="modal-body">
+					{#if errorMsg}
+						<div role="alert" class="modal-alert">{errorMsg}</div>
+					{/if}
+					<div class="form-field">
+						<label for="mar-nama">Nama lengkap AR</label>
+						<input id="mar-nama" class="form-input" type="text" required placeholder="Contoh: Budi Hartono, S.E." bind:value={arNama} />
+					</div>
+					<div class="form-field">
+						<label for="mar-nip">NIP <span style="color: var(--muted); font-weight: 400;">(opsional)</span></label>
+						<input id="mar-nip" class="form-input mono-id" type="text" placeholder="18 digit NIP" bind:value={arNip} />
+					</div>
+					<div class="form-field">
+						<label for="mar-sec">Seksi Pengawasan</label>
+						<select
+							id="mar-sec"
+							class="form-input"
+							value={arSectionId ?? ''}
+							onchange={(e) => {
+								const v = (e.currentTarget as HTMLSelectElement).value;
+								arSectionId = v === '' ? null : Number(v);
+							}}
+						>
+							<option value="">— Pilih seksi —</option>
+							{#each pengawasanSections as sec (sec.id)}
+								<option value={sec.id}>{sec.name} ({sec.code})</option>
+							{/each}
+						</select>
+					</div>
+					<div class="form-field">
+						<label for="mar-user">Tautkan ke akun user <span style="color: var(--muted); font-weight: 400;">(opsional)</span></label>
+						<select
+							id="mar-user"
+							class="form-input"
+							value={arUserId ?? ''}
+							onchange={(e) => {
+								const v = (e.currentTarget as HTMLSelectElement).value;
+								arUserId = v === '' ? null : Number(v);
+								const u = appService.db.users.find((x) => x.id === arUserId);
+								if (u) {
+									if (!arNama.trim()) arNama = u.full_name;
+									if (!arNip.trim() && u.nip) arNip = u.nip;
+									if (u.section_id) arSectionId = u.section_id;
+								}
+							}}
+						>
+							<option value="">— Belum punya akun / tidak ditautkan —</option>
+							{#each appService.db.users as u (u.id)}
+								<option value={u.id}>{u.username} — {u.full_name} ({u.role})</option>
+							{/each}
+						</select>
+					</div>
+					<label class="toggle-card">
+						<span class="toggle-card-copy">
+							<span class="toggle-card-title">Status AR aktif</span>
+							<span class="toggle-card-sub">AR aktif dapat dipilih saat penugasan PPAT dan Wajib Pajak.</span>
+						</span>
+						<input class="toggle-switch" type="checkbox" bind:checked={arActive} />
+					</label>
+				</div>
+
+				<div class="modal-foot">
+					<button type="button" class="btn" onclick={() => (showModal = false)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan AR</button>
+				</div>
+			</form>
+		</div>
 	</div>
 {/if}

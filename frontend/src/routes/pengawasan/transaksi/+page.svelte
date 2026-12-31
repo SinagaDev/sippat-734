@@ -1367,114 +1367,133 @@
 			if (e.key === 'Escape') editTx = null;
 		}}
 	>
-		<form class="modal-dialog" style="width: min(720px, 100%); max-height: 90svh; overflow-y: auto;" onsubmit={handleSaveEditTx}>
-			<div class="panel-header">
-				<div>
-					<h2 style="font-size: 18px;">Edit transaksi akta {editTx.no_akta}</h2>
-					<div class="panel-meta">{editTx.ppat_nama} · Indikator anomali akan dihitung ulang otomatis.</div>
+		<form class="modal-dialog" style="width: min(760px, 100%);" onsubmit={handleSaveEditTx}>
+			<div class="modal-head">
+				<div class="modal-head-text">
+					<div class="modal-title-row">
+						<h2 class="modal-title">Edit transaksi akta</h2>
+						<span class="modal-id-tag">{editTx.no_akta}</span>
+					</div>
+					<div class="modal-sub">{editTx.ppat_nama} · Indikator anomali dihitung ulang otomatis setelah disimpan.</div>
 				</div>
-				<button type="button" class="btn" onclick={() => (editTx = null)}>Batal</button>
+				<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (editTx = null)}>
+					<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+					</svg>
+				</button>
 			</div>
 
-			{#if editError}
-				<div role="alert" style="padding: 10px 12px; border-radius: 10px; background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 12px;">
-					{editError}
-				</div>
-			{/if}
+			<div class="modal-body">
+				{#if editError}
+					<div role="alert" class="modal-alert">{editError}</div>
+				{/if}
 
-			<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
-				<div class="form-field">
-					<label for="etx-no">No. Akta</label>
-					<input id="etx-no" class="form-input" type="text" required bind:value={editForm.no_akta} />
+				<div class="modal-grid-auto">
+					<div class="form-field">
+						<label for="etx-no">No. Akta</label>
+						<input id="etx-no" class="form-input" type="text" required bind:value={editForm.no_akta} />
+					</div>
+					<div class="form-field">
+						<label for="etx-tgl">Tgl Akta</label>
+						<DatePicker id="etx-tgl" required bind:value={editForm.tgl_akta} />
+					</div>
+					<div class="form-field">
+						<label for="etx-jenis">Jenis Transaksi</label>
+						<select id="etx-jenis" class="form-input" bind:value={editForm.jenis_transaksi_code}>
+							{#each Object.entries(JENIS_TRANSAKSI_LABELS) as [code, label] (code)}
+								<option value={code}>{label}</option>
+							{/each}
+						</select>
+					</div>
 				</div>
-				<div class="form-field">
-					<label for="etx-tgl">Tgl Akta</label>
-					<DatePicker id="etx-tgl" required bind:value={editForm.tgl_akta} />
+
+				<div class="modal-section-label">Para pihak</div>
+				<div class="modal-grid-2">
+					<div class="form-field">
+						<label for="etx-penjual">Nama Penjual</label>
+						<input id="etx-penjual" class="form-input" type="text" required bind:value={editForm.penjual_nama} />
+					</div>
+					<div class="form-field">
+						<label for="etx-penjual-nik">NPWP/NIK Penjual</label>
+						<input id="etx-penjual-nik" class="form-input mono-id" type="text" bind:value={editForm.penjual_npwp_nik} />
+					</div>
+					<div class="form-field">
+						<label for="etx-pembeli">Nama Pembeli</label>
+						<input id="etx-pembeli" class="form-input" type="text" required bind:value={editForm.pembeli_nama} />
+					</div>
+					<div class="form-field">
+						<label for="etx-pembeli-nik">NPWP/NIK Pembeli</label>
+						<input id="etx-pembeli-nik" class="form-input mono-id" type="text" bind:value={editForm.pembeli_npwp_nik} />
+					</div>
 				</div>
-				<div class="form-field">
-					<label for="etx-jenis">Jenis Transaksi</label>
-					<select id="etx-jenis" class="control-select" style="width: 100%; height: 40px;" bind:value={editForm.jenis_transaksi_code}>
-						{#each Object.entries(JENIS_TRANSAKSI_LABELS) as [code, label] (code)}
-							<option value={code}>{label}</option>
-						{/each}
-					</select>
+
+				<div class="modal-section-label">Objek &amp; lokasi</div>
+				<div class="modal-grid-auto">
+					<div class="form-field">
+						<label for="etx-hak">Jenis dan Nomor Hak</label>
+						<input id="etx-hak" class="form-input" type="text" placeholder="Contoh: SHM 01234" bind:value={editForm.jenis_nomor_hak} />
+					</div>
+					<div class="form-field">
+						<label for="etx-nop">NOP</label>
+						<input id="etx-nop" class="form-input mono-id" type="text" bind:value={editForm.nop} />
+					</div>
+					<div class="form-field">
+						<label for="etx-kec">Kecamatan Objek</label>
+						<input id="etx-kec" class="form-input" type="text" bind:value={editForm.objek_kec} />
+					</div>
+					<div class="form-field">
+						<label for="etx-desa">Desa/Kel Objek</label>
+						<input id="etx-desa" class="form-input" type="text" bind:value={editForm.objek_desa_kel} />
+					</div>
+					<div class="form-field">
+						<label for="etx-alamat">Alamat Objek</label>
+						<input id="etx-alamat" class="form-input" type="text" bind:value={editForm.objek_alamat} />
+					</div>
+					<div class="form-field">
+						<label for="etx-lt">Luas Tanah (m²)</label>
+						<input id="etx-lt" class="form-input num" type="number" step="0.01" min="0" bind:value={editForm.luas_tanah_m2} />
+					</div>
+					<div class="form-field">
+						<label for="etx-lb">Luas Bangunan (m²)</label>
+						<input id="etx-lb" class="form-input num" type="number" step="0.01" min="0" bind:value={editForm.luas_bangunan_m2} />
+					</div>
 				</div>
-				<div class="form-field">
-					<label for="etx-penjual">Nama Penjual</label>
-					<input id="etx-penjual" class="form-input" type="text" required bind:value={editForm.penjual_nama} />
+
+				<div class="modal-section-label">Nilai &amp; setoran NTPN</div>
+				<div class="modal-grid-auto">
+					<div class="form-field">
+						<label for="etx-njop-t">NJOP Tanah (Rp)</label>
+						<input id="etx-njop-t" class="form-input num" type="number" min="0" bind:value={editForm.njop_tanah} />
+					</div>
+					<div class="form-field">
+						<label for="etx-njop-b">NJOP Bangunan (Rp)</label>
+						<input id="etx-njop-b" class="form-input num" type="number" min="0" bind:value={editForm.njop_bangunan} />
+					</div>
+					<div class="form-field">
+						<label for="etx-nilai">Nilai Pengalihan (Rp)</label>
+						<input id="etx-nilai" class="form-input num" type="number" min="0" bind:value={editForm.nilai_pengalihan} />
+					</div>
+					<div class="form-field">
+						<label for="etx-ntpn">NTPN</label>
+						<input id="etx-ntpn" class="form-input mono-id" type="text" bind:value={editForm.ntpn} />
+					</div>
+					<div class="form-field">
+						<label for="etx-tgl-s">Tgl Setor</label>
+						<DatePicker id="etx-tgl-s" dropUp bind:value={editForm.tgl_penyetoran} placeholder="Belum ada tanggal" />
+					</div>
+					<div class="form-field">
+						<label for="etx-setor">Jumlah Setoran (Rp)</label>
+						<input id="etx-setor" class="form-input num" type="number" min="0" bind:value={editForm.jumlah_setoran} />
+					</div>
 				</div>
+
 				<div class="form-field">
-					<label for="etx-penjual-nik">NPWP/NIK Penjual</label>
-					<input id="etx-penjual-nik" class="form-input mono-id" type="text" bind:value={editForm.penjual_npwp_nik} />
-				</div>
-				<div class="form-field">
-					<label for="etx-pembeli">Nama Pembeli</label>
-					<input id="etx-pembeli" class="form-input" type="text" required bind:value={editForm.pembeli_nama} />
-				</div>
-				<div class="form-field">
-					<label for="etx-pembeli-nik">NPWP/NIK Pembeli</label>
-					<input id="etx-pembeli-nik" class="form-input mono-id" type="text" bind:value={editForm.pembeli_npwp_nik} />
-				</div>
-				<div class="form-field">
-					<label for="etx-hak">Jenis dan Nomor Hak</label>
-					<input id="etx-hak" class="form-input" type="text" placeholder="Contoh: SHM 01234" bind:value={editForm.jenis_nomor_hak} />
-				</div>
-				<div class="form-field">
-					<label for="etx-nop">NOP</label>
-					<input id="etx-nop" class="form-input mono-id" type="text" bind:value={editForm.nop} />
-				</div>
-				<div class="form-field">
-					<label for="etx-kec">Kecamatan Objek</label>
-					<input id="etx-kec" class="form-input" type="text" bind:value={editForm.objek_kec} />
-				</div>
-				<div class="form-field">
-					<label for="etx-desa">Desa/Kel Objek</label>
-					<input id="etx-desa" class="form-input" type="text" bind:value={editForm.objek_desa_kel} />
-				</div>
-				<div class="form-field">
-					<label for="etx-alamat">Alamat Objek</label>
-					<input id="etx-alamat" class="form-input" type="text" bind:value={editForm.objek_alamat} />
-				</div>
-				<div class="form-field">
-					<label for="etx-lt">Luas Tanah (m²)</label>
-					<input id="etx-lt" class="form-input num" type="number" step="0.01" min="0" bind:value={editForm.luas_tanah_m2} />
-				</div>
-				<div class="form-field">
-					<label for="etx-lb">Luas Bangunan (m²)</label>
-					<input id="etx-lb" class="form-input num" type="number" step="0.01" min="0" bind:value={editForm.luas_bangunan_m2} />
-				</div>
-				<div class="form-field">
-					<label for="etx-njop-t">NJOP Tanah (Rp)</label>
-					<input id="etx-njop-t" class="form-input num" type="number" min="0" bind:value={editForm.njop_tanah} />
-				</div>
-				<div class="form-field">
-					<label for="etx-njop-b">NJOP Bangunan (Rp)</label>
-					<input id="etx-njop-b" class="form-input num" type="number" min="0" bind:value={editForm.njop_bangunan} />
-				</div>
-				<div class="form-field">
-					<label for="etx-nilai">Nilai Pengalihan (Rp)</label>
-					<input id="etx-nilai" class="form-input num" type="number" min="0" bind:value={editForm.nilai_pengalihan} />
-				</div>
-				<div class="form-field">
-					<label for="etx-ntpn">NTPN</label>
-					<input id="etx-ntpn" class="form-input mono-id" type="text" bind:value={editForm.ntpn} />
-				</div>
-				<div class="form-field">
-					<label for="etx-tgl-s">Tgl Setor</label>
-					<DatePicker id="etx-tgl-s" dropUp bind:value={editForm.tgl_penyetoran} placeholder="Belum ada tanggal" />
-				</div>
-				<div class="form-field">
-					<label for="etx-setor">Jumlah Setoran (Rp)</label>
-					<input id="etx-setor" class="form-input num" type="number" min="0" bind:value={editForm.jumlah_setoran} />
+					<label for="etx-ket">Keterangan</label>
+					<input id="etx-ket" class="form-input" type="text" bind:value={editForm.keterangan} />
 				</div>
 			</div>
 
-			<div class="form-field" style="margin-top: 12px;">
-				<label for="etx-ket">Keterangan</label>
-				<input id="etx-ket" class="form-input" type="text" bind:value={editForm.keterangan} />
-			</div>
-
-			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+			<div class="modal-foot">
 				<button type="button" class="btn" onclick={() => (editTx = null)}>Batal</button>
 				<button type="submit" class="btn btn-primary" disabled={editSaving}>
 					{editSaving ? 'Menyimpan…' : 'Simpan perubahan'}

@@ -1005,6 +1005,8 @@ class AppService {
 		const ppats = this.getScopedPpats(sectionFilter).filter((p) => p.status !== 'INACTIVE' && (!ppatId || p.id === ppatId));
 		return ppats.map((p) => {
 			let reported = 0;
+			let totalNilai = 0;
+			let totalSetoran = 0;
 			const months = Array.from({ length: 12 }, (_, idx) => {
 				const m = idx + 1;
 				const activeBatch =
@@ -1024,10 +1026,16 @@ class AppService {
 						batch_id: null,
 						version_no: null,
 						akta_count: 0,
-						anomaly_count: 0
+						anomaly_count: 0,
+						nilai_pengalihan: 0,
+						total_setoran: 0
 					};
 				}
 				reported += 1;
+				const bNilai = Number(activeBatch.total_nilai_pengalihan || 0);
+				const bSetoran = Number(activeBatch.total_setoran || 0);
+				totalNilai += bNilai;
+				totalSetoran += bSetoran;
 				const anomCount =
 					activeBatch.anomaly_below_njop +
 					activeBatch.anomaly_missing_ntpn +
@@ -1039,7 +1047,9 @@ class AppService {
 					batch_id: activeBatch.id,
 					version_no: 1,
 					akta_count: activeBatch.total_rows,
-					anomaly_count: anomCount
+					anomaly_count: anomCount,
+					nilai_pengalihan: bNilai,
+					total_setoran: bSetoran
 				};
 			});
 
@@ -1049,6 +1059,8 @@ class AppService {
 				nama_notaris: p.nama_notaris,
 				section_name: p.assigned_section_name,
 				reported_months: reported,
+				total_nilai_pengalihan: totalNilai,
+				total_setoran: totalSetoran,
 				months
 			};
 		});

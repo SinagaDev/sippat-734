@@ -585,107 +585,129 @@
 		onclick={(e) => {
 			if (e.target === e.currentTarget) showUserModal = false;
 		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') showUserModal = false;
+		}}
 	>
 		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Form akun pegawai">
-			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">
-				{editingUserId ? `Atur Role & Data Pegawai (${uUsername})` : 'Tambah Akun Pegawai Baru'}
-			</h2>
-
-			{#if errMsg}
-				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
-					{errMsg}
-				</div>
-			{/if}
-
-			<form onsubmit={submitUser} style="display: grid; gap: 14px;">
-				<div class="form-field">
-					<label for="u-ar-pick">Pilih pegawai (dari Master File AR)</label>
-					<select
-						id="u-ar-pick"
-						class="form-input"
-						value={uSelectedArId ?? ''}
-						onchange={(e) => handleSelectPegawaiAr((e.currentTarget as HTMLSelectElement).value)}
-					>
-						<option value="">— Pilih pegawai / input manual (Admin/Pelayanan) —</option>
-						{#each selectableArOptions as ar (ar.id)}
-							<option value={ar.id}>
-								{ar.nama}{ar.nip ? ` · ${ar.nip}` : ''}{ar.section_name ? ` (${ar.section_name})` : ''}
-							</option>
-						{/each}
-					</select>
-				</div>
-				{#if !editingUserId}
-					<div class="form-field">
-						<label for="u-uname">Username login</label>
-						<input id="u-uname" class="form-input mono-id" type="text" required bind:value={uUsername} />
+			<form onsubmit={submitUser}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">{editingUserId ? 'Atur Role & Data Pegawai' : 'Tambah Akun Pegawai'}</h2>
+							{#if editingUserId}
+								<span class="modal-id-tag">{uUsername}</span>
+							{/if}
+						</div>
+						<div class="modal-sub">Tentukan peran akses, seksi penempatan, dan status akun.</div>
 					</div>
-				{/if}
-				<div class="form-field">
-					<label for="u-name">
-						Nama lengkap pegawai
-						{#if uSelectedArId}<span style="color: var(--muted); font-size: 12px; font-weight: 400;">(otomatis dari Master AR)</span>{/if}
-					</label>
-					<input
-						id="u-name"
-						class="form-input"
-						type="text"
-						required
-						readonly={Boolean(uSelectedArId)}
-						style={uSelectedArId ? 'background: var(--raised); color: var(--muted);' : ''}
-						bind:value={uFullName}
-					/>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showUserModal = false)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
 				</div>
-				<div class="form-field">
-					<label for="u-nip">
-						NIP (18 digit, opsional)
-						{#if uSelectedArId}<span style="color: var(--muted); font-size: 12px; font-weight: 400;">(otomatis dari Master AR)</span>{/if}
-					</label>
-					<input
-						id="u-nip"
-						class="form-input mono-id"
-						type="text"
-						readonly={Boolean(uSelectedArId)}
-						style={uSelectedArId ? 'background: var(--raised); color: var(--muted);' : ''}
-						bind:value={uNip}
-					/>
-				</div>
-				<div class="form-field">
-					<label for="u-role">Peran aplikasi (RBAC)</label>
-					<select id="u-role" class="form-input" bind:value={uRole}>
-						<option value="PELAYANAN">PELAYANAN (Unggah dan pemetaan Excel)</option>
-						<option value="PENGAWASAN">PENGAWASAN (Dashboard & Ekspor Naungan)</option>
-						<option value="PKD">PKD (Administrator, arsip dan data PPAT)</option>
-					</select>
-				</div>
-				<div class="form-field">
-					<label for="u-sec">Seksi penempatan</label>
-					<select
-						id="u-sec"
-						class="form-input"
-						value={uSectionId ?? ''}
-						onchange={(e) => {
-							const v = (e.currentTarget as HTMLSelectElement).value;
-							uSectionId = v === '' ? null : Number(v);
-						}}
-					>
-						<option value="">— Pilih seksi —</option>
-						{#each appService.db.sections as sec (sec.id)}
-							<option value={sec.id}>{sec.name} ({sec.section_type})</option>
-						{/each}
-					</select>
-				</div>
-				<div class="form-field">
-					<label for="u-pass">
-						{editingUserId ? 'Kata sandi baru (kosongkan bila tidak diganti)' : 'Kata sandi awal (min. 6 karakter)'}
-					</label>
-					<input id="u-pass" class="form-input" type="password" bind:value={uPassword} />
-				</div>
-				<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
-					<input type="checkbox" bind:checked={uActive} />
-					<span>Akun aktif diizinkan masuk</span>
-				</label>
 
-				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+				<div class="modal-body">
+					{#if errMsg}
+						<div role="alert" class="modal-alert">{errMsg}</div>
+					{/if}
+
+					<div class="form-field">
+						<label for="u-ar-pick">Pilih pegawai (dari Master File AR)</label>
+						<select
+							id="u-ar-pick"
+							class="form-input"
+							value={uSelectedArId ?? ''}
+							onchange={(e) => handleSelectPegawaiAr((e.currentTarget as HTMLSelectElement).value)}
+						>
+							<option value="">— Pilih pegawai / input manual (Admin/Pelayanan) —</option>
+							{#each selectableArOptions as ar (ar.id)}
+								<option value={ar.id}>
+									{ar.nama}{ar.nip ? ` · ${ar.nip}` : ''}{ar.section_name ? ` (${ar.section_name})` : ''}
+								</option>
+							{/each}
+						</select>
+					</div>
+					{#if !editingUserId}
+						<div class="form-field">
+							<label for="u-uname">Username login</label>
+							<input id="u-uname" class="form-input mono-id" type="text" required bind:value={uUsername} />
+						</div>
+					{/if}
+					<div class="modal-grid-2">
+						<div class="form-field">
+							<label for="u-name">
+								Nama lengkap
+								{#if uSelectedArId}<span style="color: var(--muted); font-size: 11px; font-weight: 400;">(otomatis)</span>{/if}
+							</label>
+							<input
+								id="u-name"
+								class="form-input"
+								type="text"
+								required
+								readonly={Boolean(uSelectedArId)}
+								style={uSelectedArId ? 'background: var(--raised); color: var(--muted);' : ''}
+								bind:value={uFullName}
+							/>
+						</div>
+						<div class="form-field">
+							<label for="u-nip">
+								NIP <span style="color: var(--muted); font-weight: 400;">(opsional)</span>
+							</label>
+							<input
+								id="u-nip"
+								class="form-input mono-id"
+								type="text"
+								readonly={Boolean(uSelectedArId)}
+								style={uSelectedArId ? 'background: var(--raised); color: var(--muted);' : ''}
+								bind:value={uNip}
+							/>
+						</div>
+					</div>
+					<div class="modal-grid-2">
+						<div class="form-field">
+							<label for="u-role">Peran aplikasi (RBAC)</label>
+							<select id="u-role" class="form-input" bind:value={uRole}>
+								<option value="PELAYANAN">PELAYANAN (Unggah & pemetaan Excel)</option>
+								<option value="PENGAWASAN">PENGAWASAN (Dashboard & Ekspor)</option>
+								<option value="PKD">PKD (Admin, arsip & data PPAT)</option>
+							</select>
+						</div>
+						<div class="form-field">
+							<label for="u-sec">Seksi penempatan</label>
+							<select
+								id="u-sec"
+								class="form-input"
+								value={uSectionId ?? ''}
+								onchange={(e) => {
+									const v = (e.currentTarget as HTMLSelectElement).value;
+									uSectionId = v === '' ? null : Number(v);
+								}}
+							>
+								<option value="">— Pilih seksi —</option>
+								{#each appService.db.sections as sec (sec.id)}
+									<option value={sec.id}>{sec.name} ({sec.section_type})</option>
+								{/each}
+							</select>
+						</div>
+					</div>
+					<div class="form-field">
+						<label for="u-pass">
+							{editingUserId ? 'Kata sandi baru (kosongkan bila tidak diganti)' : 'Kata sandi awal (min. 6 karakter)'}
+						</label>
+						<input id="u-pass" class="form-input" type="password" bind:value={uPassword} />
+					</div>
+					<label class="toggle-card">
+						<span class="toggle-card-copy">
+							<span class="toggle-card-title">Akun aktif diizinkan masuk</span>
+							<span class="toggle-card-sub">Nonaktifkan untuk mencabut akses login tanpa menghapus riwayat.</span>
+						</span>
+						<input class="toggle-switch" type="checkbox" bind:checked={uActive} />
+					</label>
+				</div>
+
+				<div class="modal-foot">
 					<button type="button" class="btn" onclick={() => (showUserModal = false)}>Batal</button>
 					<button type="submit" class="btn btn-primary">Simpan akun</button>
 				</div>
@@ -701,31 +723,42 @@
 		onclick={(e) => {
 			if (e.target === e.currentTarget) passwordTarget = null;
 		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') passwordTarget = null;
+		}}
 	>
-		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Ubah kata sandi pegawai">
-			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 4px;">
-				Ubah Kata Sandi Pegawai
-			</h2>
-			<p style="font-size: 13px; color: var(--muted); margin-bottom: 16px;">
-				Akun <span class="mono-id" style="font-weight: 500;">{passwordTarget.username}</span> ({passwordTarget.full_name})
-			</p>
+		<div class="modal-dialog" style="width: min(440px, 100%);" role="dialog" aria-modal="true" aria-label="Ubah kata sandi pegawai">
+			<form onsubmit={submitPasswordReset}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">Ubah Kata Sandi</h2>
+							<span class="modal-id-tag">{passwordTarget.username}</span>
+						</div>
+						<div class="modal-sub">{passwordTarget.full_name}</div>
+					</div>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (passwordTarget = null)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
+				</div>
 
-			{#if pwErr}
-				<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
-					{pwErr}
+				<div class="modal-body">
+					{#if pwErr}
+						<div role="alert" class="modal-alert">{pwErr}</div>
+					{/if}
+					<div class="form-field">
+						<label for="pw-new">Kata sandi baru</label>
+						<input id="pw-new" class="form-input" type="password" required minlength="6" placeholder="Minimal 6 karakter" bind:value={pwNew} />
+					</div>
+					<div class="form-field">
+						<label for="pw-confirm">Ulangi kata sandi baru</label>
+						<input id="pw-confirm" class="form-input" type="password" required minlength="6" bind:value={pwConfirm} />
+					</div>
 				</div>
-			{/if}
 
-			<form onsubmit={submitPasswordReset} style="display: grid; gap: 14px;">
-				<div class="form-field">
-					<label for="pw-new">Kata sandi baru (min. 6 karakter)</label>
-					<input id="pw-new" class="form-input" type="password" required minlength="6" bind:value={pwNew} />
-				</div>
-				<div class="form-field">
-					<label for="pw-confirm">Ulangi kata sandi baru</label>
-					<input id="pw-confirm" class="form-input" type="password" required minlength="6" bind:value={pwConfirm} />
-				</div>
-				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+				<div class="modal-foot">
 					<button type="button" class="btn" onclick={() => (passwordTarget = null)}>Batal</button>
 					<button type="submit" class="btn btn-primary">Simpan kata sandi baru</button>
 				</div>
@@ -741,22 +774,43 @@
 		onclick={(e) => {
 			if (e.target === e.currentTarget && !deleteBusy) deleteTarget = null;
 		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape' && !deleteBusy) deleteTarget = null;
+		}}
 	>
-		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Konfirmasi hapus akun pegawai">
-			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 8px;">
-				Hapus akun "{deleteTarget.username}"?
-			</h2>
-			<p style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
-				Pegawai: <strong>{deleteTarget.full_name}</strong> ({deleteTarget.role}). Akun yang belum memiliki riwayat unggahan/audit akan dihapus permanen.
-			</p>
-
-			{#if deleteErr}
-				<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-warning-bg); color: var(--pill-warning-ink); border: 1px solid #f5d487; font-size: 13px; margin-bottom: 14px;">
-					{deleteErr}
+		<div class="modal-dialog" style="width: min(460px, 100%);" role="dialog" aria-modal="true" aria-label="Konfirmasi hapus akun pegawai">
+			<div class="modal-head">
+				<div style="display: flex; align-items: flex-start; gap: 12px; min-width: 0;">
+					<div class="modal-danger-icon" aria-hidden="true">
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+							<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6m4-6v6" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+					</div>
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">Hapus akun pegawai</h2>
+							<span class="modal-id-tag">{deleteTarget.username}</span>
+						</div>
+						<div class="modal-sub">Tindakan penghapusan bersifat permanen.</div>
+					</div>
 				</div>
-			{/if}
+				<button type="button" class="modal-close" disabled={deleteBusy} aria-label="Tutup dialog" onclick={() => (deleteTarget = null)}>
+					<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+						<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+					</svg>
+				</button>
+			</div>
 
-			<div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+			<div class="modal-body">
+				<p style="font-size: 14px; color: var(--muted); line-height: 21px;">
+					Pegawai: <strong style="color: var(--text);">{deleteTarget.full_name}</strong> ({deleteTarget.role}). Akun yang belum memiliki riwayat unggahan atau audit akan dihapus permanen.
+				</p>
+				{#if deleteErr}
+					<div role="alert" class="modal-alert warn">{deleteErr}</div>
+				{/if}
+			</div>
+
+			<div class="modal-foot">
 				<button type="button" class="btn" disabled={deleteBusy} onclick={() => (deleteTarget = null)}>
 					Batal
 				</button>
@@ -791,70 +845,91 @@
 		onclick={(e) => {
 			if (e.target === e.currentTarget) showArModal = false;
 		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') showArModal = false;
+		}}
 	>
-		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Form Master Data AR">
-			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">
-				{editingArId ? 'Ubah Data AR' : 'Tambah Account Representative (AR)'}
-			</h2>
-			{#if errMsg}
-				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
-					{errMsg}
+		<div class="modal-dialog" style="width: min(500px, 100%);" role="dialog" aria-modal="true" aria-label="Form Master Data AR">
+			<form onsubmit={submitAr}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">{editingArId ? 'Ubah Data AR' : 'Tambah AR Baru'}</h2>
+							{#if editingArId}
+								<span class="modal-id-tag">#{editingArId}</span>
+							{/if}
+						</div>
+						<div class="modal-sub">Kelola identitas Account Representative dan penempatan seksi.</div>
+					</div>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showArModal = false)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
 				</div>
-			{/if}
-			<form onsubmit={submitAr} style="display: grid; gap: 14px;">
-				<div class="form-field">
-					<label for="ar-nama">Nama lengkap AR</label>
-					<input id="ar-nama" class="form-input" type="text" required bind:value={arNama} />
+
+				<div class="modal-body">
+					{#if errMsg}
+						<div role="alert" class="modal-alert">{errMsg}</div>
+					{/if}
+					<div class="form-field">
+						<label for="ar-nama">Nama lengkap AR</label>
+						<input id="ar-nama" class="form-input" type="text" required bind:value={arNama} />
+					</div>
+					<div class="form-field">
+						<label for="ar-nip">NIP <span style="color: var(--muted); font-weight: 400;">(opsional)</span></label>
+						<input id="ar-nip" class="form-input mono-id" type="text" bind:value={arNip} />
+					</div>
+					<div class="form-field">
+						<label for="ar-sec">Seksi Pengawasan</label>
+						<select
+							id="ar-sec"
+							class="form-input"
+							value={arSectionId ?? ''}
+							onchange={(e) => {
+								const v = (e.currentTarget as HTMLSelectElement).value;
+								arSectionId = v === '' ? null : Number(v);
+							}}
+						>
+							<option value="">— Pilih seksi —</option>
+							{#each appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN') as sec (sec.id)}
+								<option value={sec.id}>{sec.name}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="form-field">
+						<label for="ar-user">Tautkan ke akun user <span style="color: var(--muted); font-weight: 400;">(opsional)</span></label>
+						<select
+							id="ar-user"
+							class="form-input"
+							value={arUserId ?? ''}
+							onchange={(e) => {
+								const v = (e.currentTarget as HTMLSelectElement).value;
+								arUserId = v === '' ? null : Number(v);
+								const u = appService.db.users.find((x) => x.id === arUserId);
+								if (u) {
+									if (!arNama.trim()) arNama = u.full_name;
+									if (!arNip.trim() && u.nip) arNip = u.nip;
+									if (u.section_id) arSectionId = u.section_id;
+								}
+							}}
+						>
+							<option value="">— Belum punya akun / tidak ditautkan —</option>
+							{#each appService.db.users as u (u.id)}
+								<option value={u.id}>{u.username} — {u.full_name} ({u.role})</option>
+							{/each}
+						</select>
+					</div>
+					<label class="toggle-card">
+						<span class="toggle-card-copy">
+							<span class="toggle-card-title">Status AR aktif</span>
+							<span class="toggle-card-sub">AR aktif dapat dipilih saat penugasan PPAT dan Wajib Pajak.</span>
+						</span>
+						<input class="toggle-switch" type="checkbox" bind:checked={arActive} />
+					</label>
 				</div>
-				<div class="form-field">
-					<label for="ar-nip">NIP (opsional)</label>
-					<input id="ar-nip" class="form-input mono-id" type="text" bind:value={arNip} />
-				</div>
-				<div class="form-field">
-					<label for="ar-sec">Seksi Pengawasan</label>
-					<select
-						id="ar-sec"
-						class="form-input"
-						value={arSectionId ?? ''}
-						onchange={(e) => {
-							const v = (e.currentTarget as HTMLSelectElement).value;
-							arSectionId = v === '' ? null : Number(v);
-						}}
-					>
-						<option value="">— Pilih seksi —</option>
-						{#each appService.db.sections.filter((s) => s.section_type === 'PENGAWASAN') as sec (sec.id)}
-							<option value={sec.id}>{sec.name}</option>
-						{/each}
-					</select>
-				</div>
-				<div class="form-field">
-					<label for="ar-user">Tautkan ke akun user (opsional)</label>
-					<select
-						id="ar-user"
-						class="form-input"
-						value={arUserId ?? ''}
-						onchange={(e) => {
-							const v = (e.currentTarget as HTMLSelectElement).value;
-							arUserId = v === '' ? null : Number(v);
-							const u = appService.db.users.find((x) => x.id === arUserId);
-							if (u) {
-								if (!arNama.trim()) arNama = u.full_name;
-								if (!arNip.trim() && u.nip) arNip = u.nip;
-								if (u.section_id) arSectionId = u.section_id;
-							}
-						}}
-					>
-						<option value="">— Belum punya akun / tidak ditautkan —</option>
-						{#each appService.db.users as u (u.id)}
-							<option value={u.id}>{u.username} — {u.full_name} ({u.role})</option>
-						{/each}
-					</select>
-				</div>
-				<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
-					<input type="checkbox" bind:checked={arActive} />
-					<span>AR aktif</span>
-				</label>
-				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+
+				<div class="modal-foot">
 					<button type="button" class="btn" onclick={() => (showArModal = false)}>Batal</button>
 					<button type="submit" class="btn btn-primary">Simpan AR</button>
 				</div>
@@ -870,41 +945,54 @@
 		onclick={(e) => {
 			if (e.target === e.currentTarget) showSecModal = false;
 		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') showSecModal = false;
+		}}
 	>
-		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Form seksi kantor">
-			<h2 style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">
-				{editingSecId ? 'Ubah Data Seksi' : 'Tambah Seksi Kantor Baru'}
-			</h2>
+		<div class="modal-dialog" style="width: min(460px, 100%);" role="dialog" aria-modal="true" aria-label="Form seksi kantor">
+			<form onsubmit={submitSection}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<h2 class="modal-title">{editingSecId ? 'Ubah Data Seksi' : 'Tambah Seksi Kantor'}</h2>
+						<div class="modal-sub">Definisikan kode, nama resmi, dan kategori fungsi seksi.</div>
+					</div>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showSecModal = false)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
+				</div>
 
-			{#if errMsg}
-				<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px; margin-bottom: 14px;">
-					{errMsg}
+				<div class="modal-body">
+					{#if errMsg}
+						<div role="alert" class="modal-alert">{errMsg}</div>
+					{/if}
+					<div class="form-field">
+						<label for="s-code">Kode seksi</label>
+						<input id="s-code" class="form-input mono-id" type="text" required placeholder="PENGAWASAN_5" bind:value={sCode} />
+					</div>
+					<div class="form-field">
+						<label for="s-name">Nama resmi seksi</label>
+						<input id="s-name" class="form-input" type="text" required placeholder="Seksi Pengawasan V" bind:value={sName} />
+					</div>
+					<div class="form-field">
+						<label for="s-type">Kategori fungsi</label>
+						<select id="s-type" class="form-input" bind:value={sType}>
+							<option value="PENGAWASAN">PENGAWASAN</option>
+							<option value="PELAYANAN">PELAYANAN</option>
+							<option value="PKD">PKD</option>
+						</select>
+					</div>
+					<label class="toggle-card">
+						<span class="toggle-card-copy">
+							<span class="toggle-card-title">Seksi aktif beroperasi</span>
+							<span class="toggle-card-sub">Tampilkan seksi pada filter dan pilihan penugasan.</span>
+						</span>
+						<input class="toggle-switch" type="checkbox" bind:checked={sActive} />
+					</label>
 				</div>
-			{/if}
 
-			<form onsubmit={submitSection} style="display: grid; gap: 14px;">
-				<div class="form-field">
-					<label for="s-code">Kode seksi</label>
-					<input id="s-code" class="form-input mono-id" type="text" required placeholder="PENGAWASAN_5" bind:value={sCode} />
-				</div>
-				<div class="form-field">
-					<label for="s-name">Nama resmi seksi</label>
-					<input id="s-name" class="form-input" type="text" required placeholder="Seksi Pengawasan V" bind:value={sName} />
-				</div>
-				<div class="form-field">
-					<label for="s-type">Kategori fungsi</label>
-					<select id="s-type" class="form-input" bind:value={sType}>
-						<option value="PENGAWASAN">PENGAWASAN</option>
-						<option value="PELAYANAN">PELAYANAN</option>
-						<option value="PKD">PKD</option>
-					</select>
-				</div>
-				<label style="display: inline-flex; align-items: center; gap: 8px; font-size: 14px;">
-					<input type="checkbox" bind:checked={sActive} />
-					<span>Seksi aktif beroperasi</span>
-				</label>
-
-				<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+				<div class="modal-foot">
 					<button type="button" class="btn" onclick={() => (showSecModal = false)}>Batal</button>
 					<button type="submit" class="btn btn-primary">Simpan seksi</button>
 				</div>

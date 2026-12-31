@@ -461,165 +461,214 @@
 </section>
 
 {#if showModal}
-	<div class="modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) showModal = false; }}>
-		<form class="modal-dialog" onsubmit={submitWp} style="display: grid; gap: 14px;">
-			<h2 style="font-size: 18px; font-weight: 600;">{editingWpId ? 'Ubah / Assign WP' : 'Tambah Wajib Pajak'}</h2>
-			<div class="form-field">
-				<label for="wp-npwp">NPWP (15 digit)</label>
-				<input id="wp-npwp" class="form-input mono-id" type="text" required disabled={Boolean(editingWpId)} bind:value={wNpwp} />
-			</div>
-			<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-				<div class="form-field">
-					<label for="wp-npwp16">NPWP16</label>
-					<input id="wp-npwp16" class="form-input mono-id" type="text" bind:value={wNpwp16} />
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => { if (e.target === e.currentTarget) showModal = false; }}
+		onkeydown={(e) => { if (e.key === 'Escape') showModal = false; }}
+	>
+		<div class="modal-dialog" role="dialog" aria-modal="true" aria-label={editingWpId ? 'Ubah / Assign WP' : 'Tambah Wajib Pajak'}>
+			<form onsubmit={submitWp}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<h2 class="modal-title">{editingWpId ? 'Ubah / Assign WP' : 'Tambah Wajib Pajak'}</h2>
+						<div class="modal-sub">Data identitas, domisili, dan penempatan pengawasan Wajib Pajak.</div>
+					</div>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showModal = false)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
 				</div>
-				<div class="form-field">
-					<label for="wp-nik">NIK / No. Identitas Akta</label>
-					<input id="wp-nik" class="form-input mono-id" type="text" bind:value={wNik} />
+
+				<div class="modal-body">
+					<div class="form-field">
+						<label for="wp-npwp">NPWP (15 digit)</label>
+						<input id="wp-npwp" class="form-input mono-id" type="text" required disabled={Boolean(editingWpId)} bind:value={wNpwp} />
+					</div>
+					<div class="modal-grid-2">
+						<div class="form-field">
+							<label for="wp-npwp16">NPWP16</label>
+							<input id="wp-npwp16" class="form-input mono-id" type="text" bind:value={wNpwp16} />
+						</div>
+						<div class="form-field">
+							<label for="wp-nik">NIK / No. Identitas Akta</label>
+							<input id="wp-nik" class="form-input mono-id" type="text" bind:value={wNik} />
+						</div>
+					</div>
+					<div class="form-field">
+						<label for="wp-nama">Nama Wajib Pajak</label>
+						<input id="wp-nama" class="form-input" type="text" required bind:value={wNama} />
+					</div>
+					<div class="modal-grid-2">
+						<div class="form-field">
+							<label for="wp-status">Status WP</label>
+							<input id="wp-status" class="form-input" type="text" placeholder="NORMAL / NON EFEKTIF" bind:value={wStatusWp} />
+						</div>
+						<div class="form-field">
+							<label for="wp-jenis">Jenis WP</label>
+							<input id="wp-jenis" class="form-input" type="text" placeholder="OP / BADAN" bind:value={wJenisWp} />
+						</div>
+					</div>
+					<div class="form-field">
+						<label for="wp-alamat">Alamat (opsional)</label>
+						<input id="wp-alamat" class="form-input" type="text" bind:value={wAlamat} />
+					</div>
+					<div class="modal-grid-2">
+						<div class="form-field">
+							<label for="wp-kel">Kelurahan</label>
+							<input id="wp-kel" class="form-input" type="text" bind:value={wKel} />
+						</div>
+						<div class="form-field">
+							<label for="wp-kec">Kecamatan</label>
+							<input id="wp-kec" class="form-input" type="text" bind:value={wKec} />
+						</div>
+					</div>
+					<div class="form-field">
+						<label for="wp-kab">Kabupaten</label>
+						<select id="wp-kab" class="form-input" bind:value={wKab}>
+							<option value="">— Pilih —</option>
+							<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
+							<option value="Kab. Kotabaru">Kab. Kotabaru</option>
+							<option value="Lainnya">Lainnya</option>
+						</select>
+					</div>
+					<div class="modal-section-label">Penempatan pengawasan</div>
+					<div class="modal-grid-2">
+						<div class="form-field">
+							<label for="wp-sec">Seksi Pengawasan</label>
+							<select
+								id="wp-sec"
+								class="form-input"
+								value={wSectionId ?? ''}
+								onchange={(e) => {
+									const v = (e.currentTarget as HTMLSelectElement).value;
+									wSectionId = v === '' ? null : Number(v);
+									const ar = arList.find((a) => a.id === wArId);
+									if (!wSectionId || ar?.section_id !== wSectionId) wArId = null;
+								}}
+							>
+								<option value="">— Belum di-assign —</option>
+								{#each pengawasanSections as sec (sec.id)}
+									<option value={sec.id}>{sec.name}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="form-field">
+							<label for="wp-ar">Account Representative (AR)</label>
+							<select
+								id="wp-ar"
+								class="form-input"
+								disabled={!wSectionId}
+								value={wArId ?? ''}
+								onchange={(e) => {
+									const v = (e.currentTarget as HTMLSelectElement).value;
+									wArId = v === '' ? null : Number(v);
+								}}
+							>
+								<option value="">
+									{#if !wSectionId}
+										— Pilih Seksi dulu —
+									{:else if modalArOptions.length === 0}
+										— Tidak ada AR —
+									{:else}
+										— Belum ditentukan —
+									{/if}
+								</option>
+								{#each modalArOptions as ar (ar.id)}
+									<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
+								{/each}
+							</select>
+						</div>
+					</div>
 				</div>
-			</div>
-			<div class="form-field">
-				<label for="wp-nama">Nama Wajib Pajak</label>
-				<input id="wp-nama" class="form-input" type="text" required bind:value={wNama} />
-			</div>
-			<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-				<div class="form-field">
-					<label for="wp-status">STATUS_WP</label>
-					<input id="wp-status" class="form-input" type="text" placeholder="NORMAL / NON EFEKTIF" bind:value={wStatusWp} />
+
+				<div class="modal-foot">
+					<button type="button" class="btn" onclick={() => (showModal = false)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan WP</button>
 				</div>
-				<div class="form-field">
-					<label for="wp-jenis">JENIS_WP</label>
-					<input id="wp-jenis" class="form-input" type="text" placeholder="OP / BADAN" bind:value={wJenisWp} />
-				</div>
-			</div>
-			<div class="form-field">
-				<label for="wp-alamat">Alamat (opsional)</label>
-				<input id="wp-alamat" class="form-input" type="text" bind:value={wAlamat} />
-			</div>
-			<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-				<div class="form-field">
-					<label for="wp-kel">Kelurahan</label>
-					<input id="wp-kel" class="form-input" type="text" bind:value={wKel} />
-				</div>
-				<div class="form-field">
-					<label for="wp-kec">Kecamatan</label>
-					<input id="wp-kec" class="form-input" type="text" bind:value={wKec} />
-				</div>
-			</div>
-			<div class="form-field">
-				<label for="wp-kab">Kabupaten</label>
-				<select id="wp-kab" class="form-input" bind:value={wKab}>
-					<option value="">— Pilih —</option>
-					<option value="Kab. Tanah Bumbu">Kab. Tanah Bumbu</option>
-					<option value="Kab. Kotabaru">Kab. Kotabaru</option>
-				</select>
-			</div>
-			<div class="form-field">
-				<label for="wp-sec">Seksi Pengawasan</label>
-				<select
-					id="wp-sec"
-					class="form-input"
-					value={wSectionId ?? ''}
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						wSectionId = v === '' ? null : Number(v);
-						const ar = arList.find((a) => a.id === wArId);
-						if (!wSectionId || ar?.section_id !== wSectionId) wArId = null;
-					}}
-				>
-					<option value="">— Belum di-assign —</option>
-					{#each pengawasanSections as sec (sec.id)}
-						<option value={sec.id}>{sec.name}</option>
-					{/each}
-				</select>
-			</div>
-			<div class="form-field">
-				<label for="wp-ar">Account Representative (AR)</label>
-				<select
-					id="wp-ar"
-					class="form-input"
-					disabled={!wSectionId}
-					value={wArId ?? ''}
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						wArId = v === '' ? null : Number(v);
-					}}
-				>
-					<option value="">
-						{#if !wSectionId}
-							— Pilih Seksi Pengawasan dulu —
-						{:else if modalArOptions.length === 0}
-							— Tidak ada AR di seksi ini —
-						{:else}
-							— Belum ditentukan —
-						{/if}
-					</option>
-					{#each modalArOptions as ar (ar.id)}
-						<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
-					{/each}
-				</select>
-			</div>
-			<div style="display: flex; justify-content: flex-end; gap: 8px;">
-				<button type="button" class="btn" onclick={() => (showModal = false)}>Batal</button>
-				<button type="submit" class="btn btn-primary">Simpan WP</button>
-			</div>
-		</form>
+			</form>
+		</div>
 	</div>
 {/if}
 
 {#if showBulk}
-	<div class="modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) showBulk = false; }}>
-		<form class="modal-dialog" onsubmit={submitBulkAssign} style="display: grid; gap: 14px;">
-			<h2 style="font-size: 18px; font-weight: 600;">Assign {selectedIds.length} Wajib Pajak</h2>
-			<div class="form-field">
-				<label for="bwp-sec">Seksi Pengawasan</label>
-				<select
-					id="bwp-sec"
-					class="form-input"
-					value={bulkSectionId ?? ''}
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						bulkSectionId = v === '' ? null : Number(v);
-						const ar = arList.find((a) => a.id === bulkArId);
-						if (!bulkSectionId || ar?.section_id !== bulkSectionId) bulkArId = null;
-					}}
-				>
-					<option value="">— Lepas penugasan —</option>
-					{#each pengawasanSections as sec (sec.id)}
-						<option value={sec.id}>{sec.name}</option>
-					{/each}
-				</select>
-			</div>
-			<div class="form-field">
-				<label for="bwp-ar">AR tujuan</label>
-				<select
-					id="bwp-ar"
-					class="form-input"
-					disabled={!bulkSectionId}
-					value={bulkArId ?? ''}
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						bulkArId = v === '' ? null : Number(v);
-					}}
-				>
-					<option value="">
-						{#if !bulkSectionId}
-							— Pilih Seksi Pengawasan dulu —
-						{:else if bulkArOptions.length === 0}
-							— Tidak ada AR di seksi ini —
-						{:else}
-							— Kosongkan AR —
-						{/if}
-					</option>
-					{#each bulkArOptions as ar (ar.id)}
-						<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
-					{/each}
-				</select>
-			</div>
-			<div style="display: flex; justify-content: flex-end; gap: 8px;">
-				<button type="button" class="btn" onclick={() => (showBulk = false)}>Batal</button>
-				<button type="submit" class="btn btn-primary">Simpan assign</button>
-			</div>
-		</form>
+	<div
+		class="modal-backdrop"
+		role="presentation"
+		onclick={(e) => { if (e.target === e.currentTarget) showBulk = false; }}
+		onkeydown={(e) => { if (e.key === 'Escape') showBulk = false; }}
+	>
+		<div class="modal-dialog" style="width: min(460px, 100%);" role="dialog" aria-modal="true" aria-label="Assign massal Wajib Pajak">
+			<form onsubmit={submitBulkAssign}>
+				<div class="modal-head">
+					<div class="modal-head-text">
+						<div class="modal-title-row">
+							<h2 class="modal-title">Assign Wajib Pajak</h2>
+							<span class="modal-id-tag">{selectedIds.length} WP</span>
+						</div>
+						<div class="modal-sub">Tetapkan Seksi Pengawasan dan AR tujuan untuk seluruh WP terpilih.</div>
+					</div>
+					<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showBulk = false)}>
+						<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+						</svg>
+					</button>
+				</div>
+
+				<div class="modal-body">
+					<div class="form-field">
+						<label for="bwp-sec">Seksi Pengawasan</label>
+						<select
+							id="bwp-sec"
+							class="form-input"
+							value={bulkSectionId ?? ''}
+							onchange={(e) => {
+								const v = (e.currentTarget as HTMLSelectElement).value;
+								bulkSectionId = v === '' ? null : Number(v);
+								const ar = arList.find((a) => a.id === bulkArId);
+								if (!bulkSectionId || ar?.section_id !== bulkSectionId) bulkArId = null;
+							}}
+						>
+							<option value="">— Lepas penugasan —</option>
+							{#each pengawasanSections as sec (sec.id)}
+								<option value={sec.id}>{sec.name}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="form-field">
+						<label for="bwp-ar">AR tujuan</label>
+						<select
+							id="bwp-ar"
+							class="form-input"
+							disabled={!bulkSectionId}
+							value={bulkArId ?? ''}
+							onchange={(e) => {
+								const v = (e.currentTarget as HTMLSelectElement).value;
+								bulkArId = v === '' ? null : Number(v);
+							}}
+						>
+							<option value="">
+								{#if !bulkSectionId}
+									— Pilih Seksi Pengawasan dulu —
+								{:else if bulkArOptions.length === 0}
+									— Tidak ada AR di seksi ini —
+								{:else}
+									— Kosongkan AR —
+								{/if}
+							</option>
+							{#each bulkArOptions as ar (ar.id)}
+								<option value={ar.id}>{ar.nama}{ar.nip ? ` (${ar.nip})` : ''}</option>
+							{/each}
+						</select>
+					</div>
+				</div>
+
+				<div class="modal-foot">
+					<button type="button" class="btn" onclick={() => (showBulk = false)}>Batal</button>
+					<button type="submit" class="btn btn-primary">Simpan assign</button>
+				</div>
+			</form>
+		</div>
 	</div>
 {/if}

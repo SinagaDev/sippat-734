@@ -61,6 +61,8 @@ def _normalize_kabupaten(raw: str | None) -> str | None:
         return "Kab. Kotabaru"
     if "tanah bumbu" in low or "tanbu" in low or "batulicin" in low:
         return "Kab. Tanah Bumbu"
+    if "lainnya" in low or low in ("lain", "lain-lain", "other"):
+        return "Lainnya"
     return raw.strip()[:60]
 
 

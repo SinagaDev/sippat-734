@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { appService } from '$lib/api/store.svelte';
-	import { formatInt, formatPct, MONTH_SHORT_ID } from '$lib/format';
+	import { formatIDR, formatInt, formatPct, MONTH_SHORT_ID } from '$lib/format';
 	import type { ComplianceRow, SectionKey } from '$lib/types';
 
 	interface Props {
@@ -28,6 +28,16 @@
 	function rowTotalAkta(row: ComplianceRow): number {
 		if (typeof row.total_akta_year === 'number') return row.total_akta_year;
 		return row.months.reduce((sum, m) => sum + (m.akta_count || 0), 0);
+	}
+
+	function rowTotalNilai(row: ComplianceRow): number {
+		if (typeof row.total_nilai_pengalihan === 'number') return row.total_nilai_pengalihan;
+		return row.months.reduce((sum, m) => sum + (m.nilai_pengalihan || 0), 0);
+	}
+
+	function rowTotalSetoran(row: ComplianceRow): number {
+		if (typeof row.total_setoran === 'number') return row.total_setoran;
+		return row.months.reduce((sum, m) => sum + (m.total_setoran || 0), 0);
 	}
 
 	function toggleExpand(ppatId: number) {
@@ -98,6 +108,8 @@
 						{/each}
 						<th class="num-col" style="min-width: 92px;">Bulan lapor</th>
 						<th class="num-col" style="min-width: 96px;">Jumlah akta</th>
+						<th class="num-col" style="min-width: 142px; white-space: nowrap;">Nilai pengalihan</th>
+						<th class="num-col" style="min-width: 136px; white-space: nowrap;">Setoran NTPN</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -130,7 +142,7 @@
 										<button
 											type="button"
 											onclick={() => onSelectCell?.(row.ppat_id, cell.month)}
-											title="{row.nama_notaris} — {MONTH_SHORT_ID[cell.month - 1]} {year}: {cell.akta_count} akta"
+											title="{row.nama_notaris} — {MONTH_SHORT_ID[cell.month - 1]} {year}: {cell.akta_count} akta · Nilai {formatIDR(cell.nilai_pengalihan ?? 0)} · Setoran {formatIDR(cell.total_setoran ?? 0)}"
 											style="width: 44px; height: 26px; border-radius: 4px; border: 1px solid #b5ebd0; background: var(--pill-positive-bg); color: var(--pill-positive-ink); font-size: 12px; font-weight: 500; cursor: pointer;"
 											class="num"
 										>
@@ -160,11 +172,17 @@
 									{formatInt(rowTotalAkta(row))}
 								</button>
 							</td>
+							<td class="num-col num" style="font-weight: 500; white-space: nowrap;">
+								{formatIDR(rowTotalNilai(row))}
+							</td>
+							<td class="num-col num" style="font-weight: 500; white-space: nowrap;">
+								{formatIDR(rowTotalSetoran(row))}
+							</td>
 						</tr>
 
 						{#if expandedPpatId === row.ppat_id}
 							<tr style="background: var(--raised);">
-								<td colspan="15" style="padding: 16px 20px;">
+								<td colspan="17" style="padding: 16px 20px;">
 									<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
 										<div>
 											<div style="font-size: 14px; font-weight: 600; color: var(--text);">
@@ -174,6 +192,11 @@
 												{#if row.section_name}{row.section_name}{/if}
 												{#if row.ar_name} · AR: {row.ar_name}{/if}
 												{#if row.kabupaten} · {row.kabupaten}{/if}
+											</div>
+											<div style="font-size: 12px; color: var(--text); margin-top: 4px;" class="num">
+												Nilai pengalihan: <strong>{formatIDR(rowTotalNilai(row))}</strong>
+												<span style="color: var(--muted);"> · </span>
+												Setoran NTPN: <strong>{formatIDR(rowTotalSetoran(row))}</strong>
 											</div>
 										</div>
 										<div style="display: flex; gap: 8px; align-items: center;">
@@ -212,6 +235,10 @@
 													</div>
 													<div style="height: 7px; background: var(--raised); border-radius: 999px; overflow: hidden;">
 														<div style="height: 100%; width: {Math.min(100, rowTotalAkta(row) > 0 ? (item.count / rowTotalAkta(row)) * 100 : 0)}%; background: var(--chart-blue); border-radius: 999px;"></div>
+													</div>
+													<div class="num" style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 12px; color: var(--muted);">
+														<span>Nilai: <strong style="color: var(--text); font-weight: 500;">{formatIDR(item.nilai_pengalihan ?? 0)}</strong></span>
+														<span>Setoran: <strong style="color: var(--text); font-weight: 500;">{formatIDR(item.total_setoran ?? 0)}</strong></span>
 													</div>
 												</div>
 											{/each}

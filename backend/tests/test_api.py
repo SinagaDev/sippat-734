@@ -1105,11 +1105,24 @@ def test_v126_all_new_features_end_to_end(client: TestClient):
     assert ppat_info["kabupaten"] == "Kab. Kotabaru"
     assert ppat_info["assigned_ar_id"] == ar_obj["id"]
 
-    # 3. Compliance total_akta_year & jenis_breakdown
+    # 3. Compliance total_akta_year, nilai_pengalihan, setoran, & jenis_breakdown
     comp = client.get(f"/api/v1/dashboard/compliance?year=2026&ppat_ids={new_ppat_id}").json()
     assert len(comp) == 1
     assert comp[0]["total_akta_year"] == 1
-    assert comp[0]["jenis_breakdown"] == [{"code": "PENJUALAN", "label": "Penjualan", "count": 1}]
+    assert comp[0]["total_nilai_pengalihan"] == 250_000_000.0
+    assert comp[0]["total_setoran"] == 6_250_000.0
+    feb_cell = next(m for m in comp[0]["months"] if m["month"] == 2)
+    assert feb_cell["nilai_pengalihan"] == 250_000_000.0
+    assert feb_cell["total_setoran"] == 6_250_000.0
+    assert comp[0]["jenis_breakdown"] == [
+        {
+            "code": "PENJUALAN",
+            "label": "Penjualan",
+            "count": 1,
+            "nilai_pengalihan": 250_000_000.0,
+            "total_setoran": 6_250_000.0,
+        }
+    ]
 
     # 4. Master File WP + strict PENGAWASAN & AR-user scoping
     # Before assigning WP to ar_kotabaru, ar_kotabaru sees 0 transactions
@@ -1310,6 +1323,11 @@ def test_audit_hardening_templates_exports_password_and_manual_edit(client: Test
         assert len(wb.sheetnames) >= 1
         if "compliance/export" in url:
             assert wb.sheetnames == ["Kepatuhan 2026", "Rincian Jenis"]
+            s1_hdrs = [wb["Kepatuhan 2026"].cell(row=4, column=c).value for c in range(1, wb["Kepatuhan 2026"].max_column + 1)]
+            assert "Nilai\nPengalihan (Rp)" in s1_hdrs
+            assert "Setoran\nNTPN (Rp)" in s1_hdrs
+            s2_hdrs = [wb["Rincian Jenis"].cell(row=4, column=c).value for c in range(1, wb["Rincian Jenis"].max_column + 1)]
+            assert s2_hdrs[-2:] == ["Nilai Pengalihan (Rp)", "Setoran NTPN (Rp)"]
 
     # 3. Edit manual_jenis_counts on a PDF-only batch
     _login(client, "pelayanan")
@@ -1335,3 +1353,34 @@ def test_audit_hardening_templates_exports_password_and_manual_edit(client: Test
     assert r_ed.json()["total_rows"] == 8
     assert r_ed.json()["manual_jenis_counts"] == {"APHT": 5, "PENJUALAN": 3}
     client.delete(f"/api/v1/batches/{bid}")
+
+
+def test_kabupaten_lainnya_normalized_and_persisted(client: TestClient):
+    _login(client, "pkd")
+    r_ppat = client.post(
+        "/api/v1/ppat",
+        json={
+            "nik_notaris": "6399990000111122",
+            "nama_notaris": "Notaris Lainnya Uji",
+            "wilayah_kerja": "Luar Wilayah",
+            "kabupaten": "lainnya",
+        },
+    )
+    assert r_ppat.status_code == 201, r_ppat.text
+    assert r_ppat.json()["kabupaten"] == "Lainnya"
+    ppat_id = r_ppat.json()["id"]
+
+    r_asg = client.post(
+        f"/api/v1/ppat/{ppat_id}/assign",
+        json={"section_id": 2, "kabupaten": "other", "reason": "Uji lainnya"},
+    )
+    assert r_asg.status_code == 200, r_asg.text
+    ppat_row = next(p for p in client.get("/api/v1/ppat").json() if p["id"] == ppat_id)
+    assert ppat_row["kabupaten"] == "Lainnya"
+
+    r_wp = client.post(
+        "/api/v1/admin/wp",
+        json={"npwp_nik": "6399998888777766", "nama_wp": "WP Lainnya Uji", "kabupaten": "lain-lain"},
+    )
+    assert r_wp.status_code == 201, r_wp.text
+    assert r_wp.json()["kabupaten"] == "Lainnya"

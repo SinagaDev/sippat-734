@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import Brand from '$lib/components/Brand.svelte';
+	import SelectMenu from '$lib/components/SelectMenu.svelte';
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -465,31 +466,44 @@
 						onclick={(e) => {
 							if (e.target === e.currentTarget) showPwModal = false;
 						}}
+						onkeydown={(e) => {
+							if (e.key === 'Escape') showPwModal = false;
+						}}
 					>
 						<form
 							class="modal-dialog"
-							style="width: min(420px, 100%); display: grid; gap: 14px;"
+							style="width: min(440px, 100%);"
 							onsubmit={submitChangePassword}
 						>
-							<h2 style="font-size: 18px; font-weight: 600;">Ganti password</h2>
-							{#if pwError}
-								<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px;">
-									{pwError}
+							<div class="modal-head">
+								<div class="modal-head-text">
+									<h2 class="modal-title">Ganti kata sandi</h2>
+									<div class="modal-sub">Setelah disimpan, Anda akan diminta masuk ulang.</div>
 								</div>
-							{/if}
-							<div class="form-field">
-								<label for="pw-cur">Password lama</label>
-								<input id="pw-cur" class="form-input" type="password" required bind:value={pwCurrent} />
+								<button type="button" class="modal-close" aria-label="Tutup dialog" onclick={() => (showPwModal = false)}>
+									<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+										<path d="M18 6 6 18M6 6l12 12" stroke-linecap="round" />
+									</svg>
+								</button>
 							</div>
-							<div class="form-field">
-								<label for="pw-new">Password baru (min. 6 karakter)</label>
-								<input id="pw-new" class="form-input" type="password" required minlength="6" bind:value={pwNew} />
+							<div class="modal-body">
+								{#if pwError}
+									<div role="alert" class="modal-alert">{pwError}</div>
+								{/if}
+								<div class="form-field">
+									<label for="pw-cur">Password lama</label>
+									<input id="pw-cur" class="form-input" type="password" required bind:value={pwCurrent} />
+								</div>
+								<div class="form-field">
+									<label for="pw-new">Password baru</label>
+									<input id="pw-new" class="form-input" type="password" required minlength="6" placeholder="Minimal 6 karakter" bind:value={pwNew} />
+								</div>
+								<div class="form-field">
+									<label for="pw-cfm">Ulangi password baru</label>
+									<input id="pw-cfm" class="form-input" type="password" required minlength="6" bind:value={pwConfirm} />
+								</div>
 							</div>
-							<div class="form-field">
-								<label for="pw-cfm">Ulangi password baru</label>
-								<input id="pw-cfm" class="form-input" type="password" required minlength="6" bind:value={pwConfirm} />
-							</div>
-							<div style="display: flex; justify-content: flex-end; gap: 8px;">
+							<div class="modal-foot">
 								<button type="button" class="btn" onclick={() => (showPwModal = false)}>Batal</button>
 								<button type="submit" class="btn btn-primary" disabled={pwSaving}>
 									{pwSaving ? 'Menyimpan…' : 'Simpan password'}
@@ -528,6 +542,8 @@
 		</div>
 	</div>
 {/if}
+
+<SelectMenu />
 
 {#if appService.toast}
 	<div

@@ -381,12 +381,16 @@ export interface ComplianceMonthCell {
 	version_no: number | null;
 	akta_count: number;
 	anomaly_count: number;
+	nilai_pengalihan?: number;
+	total_setoran?: number;
 }
 
 export interface JenisBreakdownItem {
 	code: string;
 	label: string;
 	count: number;
+	nilai_pengalihan?: number;
+	total_setoran?: number;
 }
 
 export interface ComplianceRow {
@@ -398,6 +402,8 @@ export interface ComplianceRow {
 	kabupaten?: string | null;
 	reported_months: number;
 	total_akta_year?: number;
+	total_nilai_pengalihan?: number;
+	total_setoran?: number;
 	jenis_breakdown?: JenisBreakdownItem[];
 	months: ComplianceMonthCell[];
 }
