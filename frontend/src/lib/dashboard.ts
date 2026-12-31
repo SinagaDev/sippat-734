@@ -32,6 +32,7 @@ export function detailUrl(filter: DashboardFilter, view: 'akta' | 'nilai' | 'set
 	if (filter.section_ids?.length) p.set('section', filter.section_ids.join(','));
 	if (filter.ppat_ids?.length) p.set('ppats', filter.ppat_ids.join(','));
 	else if (filter.ppat_id) p.set('ppat', String(filter.ppat_id));
+	if (filter.ar_ids?.length) p.set('ar', filter.ar_ids.join(','));
 	if (view === 'kepatuhan') return '/pengawasan/kepatuhan?' + p;
 	if (filter.jenis_codes?.length) p.set('jenis', filter.jenis_codes.join(','));
 	else if (filter.jenis_transaksi_code) p.set('jenis', filter.jenis_transaksi_code);

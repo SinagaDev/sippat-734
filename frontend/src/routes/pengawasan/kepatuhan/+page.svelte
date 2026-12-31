@@ -69,11 +69,23 @@
 		<h1>Kepatuhan PPAT</h1>
 		<p class="title-sub">{periodText} · {reported} dari {rows.length} PPAT aktif sudah melapor</p>
 	</div>
-	<select class="control-select" aria-label="Status pelaporan" bind:value={status}>
-		<option value="all">Semua PPAT ({rows.length})</option>
-		<option value="reported">Sudah lapor ({reported})</option>
-		<option value="missing">Belum lapor ({rows.length - reported})</option>
-	</select>
+	<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+		<select class="control-select" aria-label="Status pelaporan" bind:value={status}>
+			<option value="all">Semua PPAT ({rows.length})</option>
+			<option value="reported">Sudah lapor ({reported})</option>
+			<option value="missing">Belum lapor ({rows.length - reported})</option>
+		</select>
+		{#if appService.isLiveApi}
+			<button
+				type="button"
+				class="btn btn-primary"
+				disabled={rows.length === 0}
+				onclick={() => appService.downloadComplianceExcel(year, sections, ppatList)}
+			>
+				Ekspor Excel
+			</button>
+		{/if}
+	</div>
 </div>
 <section class="panel">
 	{#if visible.length}

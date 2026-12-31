@@ -185,6 +185,22 @@
 		}
 	}
 
+	async function exportWpExcel() {
+		errorMsg = '';
+		try {
+			const fname = await appService.downloadAdminExport('wp', {
+				search,
+				section_id: sectionFilter.length ? sectionFilter.join(',') : undefined,
+				ar_id: arFilter.length ? arFilter.join(',') : undefined
+			});
+			noticeMsg = `Ekspor selesai: ${fname}`;
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengekspor Master File WP.';
+		}
+	}
+
+	const totalPages = $derived(Math.max(1, Math.ceil(total / pageSize)));
+
 	async function handleImport(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -235,6 +251,9 @@
 				Assign {selectedIds.length} WP
 			</button>
 		{/if}
+		<button type="button" class="btn" onclick={exportWpExcel} disabled={total === 0}>
+			Ekspor Excel
+		</button>
 		<button type="button" class="btn" onclick={downloadTemplateXlsx}>
 			Contoh Excel (.xlsx)
 		</button>
@@ -404,6 +423,36 @@
 				</tbody>
 			</table>
 		</div>
+		{#if total > pageSize}
+			<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; font-size: 13px; color: var(--muted);">
+				<span class="num">
+					Menampilkan {formatInt((pageNum - 1) * pageSize + 1)}–{formatInt(Math.min(pageNum * pageSize, total))} dari {formatInt(total)} WP
+				</span>
+				<div style="display: flex; align-items: center; gap: 8px;">
+					<button
+						type="button"
+						class="btn"
+						style="height: 32px; padding: 0 12px; font-size: 12px;"
+						disabled={pageNum <= 1 || loading}
+						onclick={() => { pageNum -= 1; selectedIds = []; loadData(); }}
+					>
+						← Sebelumnya
+					</button>
+					<span class="num" style="font-weight: 500; color: var(--text);">
+						Hal. {pageNum} / {totalPages}
+					</span>
+					<button
+						type="button"
+						class="btn"
+						style="height: 32px; padding: 0 12px; font-size: 12px;"
+						disabled={pageNum >= totalPages || loading}
+						onclick={() => { pageNum += 1; selectedIds = []; loadData(); }}
+					>
+						Berikutnya →
+					</button>
+				</div>
+			</div>
+		{/if}
 	{/if}
 </section>
 

@@ -12,6 +12,11 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 class SectionOut(BaseModel):
     id: int
     code: str
@@ -101,6 +106,7 @@ class BatchUpdateRequest(BaseModel):
     period_month: int | None = Field(default=None, ge=1, le=12)
     nama_notaris: str | None = None
     nik_notaris: str | None = None
+    manual_jenis_counts: dict[str, int] | None = None
 
 
 class TransactionUpdateRequest(BaseModel):

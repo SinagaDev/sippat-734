@@ -1,17 +1,29 @@
 <script lang="ts">
+	import { appService } from '$lib/api/store.svelte';
 	import { formatInt, formatPct, MONTH_SHORT_ID } from '$lib/format';
-	import type { ComplianceRow } from '$lib/types';
+	import type { ComplianceRow, SectionKey } from '$lib/types';
 
 	interface Props {
 		rows: ComplianceRow[];
 		year: number;
 		selectedMonth: number | null;
 		showSection?: boolean;
+		sectionIds?: SectionKey[];
+		ppatIds?: number[];
 		onSelectCell?: (ppatId: number, month: number) => void;
 	}
 
-	let { rows, year, selectedMonth, showSection = false, onSelectCell }: Props = $props();
+	let {
+		rows,
+		year,
+		selectedMonth,
+		showSection = false,
+		sectionIds = [],
+		ppatIds = [],
+		onSelectCell
+	}: Props = $props();
 	let expandedPpatId = $state<number | null>(null);
+	let exporting = $state(false);
 
 	function rowTotalAkta(row: ComplianceRow): number {
 		if (typeof row.total_akta_year === 'number') return row.total_akta_year;
@@ -20,6 +32,21 @@
 
 	function toggleExpand(ppatId: number) {
 		expandedPpatId = expandedPpatId === ppatId ? null : ppatId;
+	}
+
+	async function exportComplianceExcel() {
+		if (!rows.length || exporting) return;
+		exporting = true;
+		try {
+			await appService.downloadComplianceExcel(year, sectionIds, ppatIds);
+		} catch (err) {
+			appService.showToast(
+				err instanceof Error ? err.message : 'Gagal mengekspor Excel kepatuhan.',
+				'error'
+			);
+		} finally {
+			exporting = false;
+		}
 	}
 </script>
 
@@ -38,6 +65,18 @@
 				<span style="width: 12px; height: 12px; border-radius: 3px; background: var(--raised); border: 1px dashed var(--control); display: inline-block;"></span>
 				<span>Belum lapor</span>
 			</span>
+			<button
+				type="button"
+				class="btn"
+				style="height: 32px; padding: 0 10px; font-size: 12px;"
+				disabled={rows.length === 0 || exporting}
+				onclick={exportComplianceExcel}
+			>
+				<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+					<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+				<span>{exporting ? 'Menyiapkan…' : 'Ekspor Excel'}</span>
+			</button>
 		</div>
 	</div>
 

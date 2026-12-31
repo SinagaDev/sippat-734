@@ -11,6 +11,7 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from ..config import settings
 from ..database import get_db
 from ..excel_engine import CANONICAL_FIELDS, TEMPLATES_FIELDS_KEY, clean_tax_id, resolve_template_config
 from ..models import (
@@ -854,6 +855,56 @@ def download_ar_template(
     )
 
 
+async def _read_admin_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Ukuran berkas melebihi batas maksimal {max_bytes // (1024 * 1024)} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.get("/admin/ar/export")
+def export_ar_excel(
+    _user: User = Depends(require_roles("PKD")),
+    db: Session = Depends(get_db),
+):
+    rows_orm = list(
+        db.scalars(
+            select(ARMaster)
+            .options(joinedload(ARMaster.section), joinedload(ARMaster.user))
+            .order_by(ARMaster.id.asc())
+        ).all()
+    )
+    headers = ["nip", "nama", "section_code", "section_name", "username", "is_active"]
+    rows = [
+        [
+            ar.nip or "",
+            ar.nama,
+            ar.section.code if ar.section else "",
+            ar.section.name if ar.section else "",
+            ar.user.username if ar.user else "",
+            "true" if ar.is_active else "false",
+        ]
+        for ar in rows_orm
+    ]
+    data = _build_template_xlsx("Master AR", headers, rows, text_cols={1})
+    fname = "Master_File_AR.xlsx"
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
+    )
+
+
 @router.post("/admin/ar/import")
 async def import_ar_file(
     request: Request,
@@ -862,7 +913,7 @@ async def import_ar_file(
     db: Session = Depends(get_db),
 ):
     """Import Master File AR from CSV or Excel (.xlsx). Headers: nip, nama, section_code/seksi, username (optional)."""
-    raw = await file.read()
+    raw = await _read_admin_upload_limited(file, settings.max_upload_bytes)
     fname = (file.filename or "").lower()
     rows_dicts: list[dict[str, str]] = []
     if fname.endswith(".csv"):
@@ -1225,6 +1276,84 @@ def download_wp_template(
     )
 
 
+@router.get("/admin/wp/export")
+def export_wp_excel(
+    search: str | None = Query(None),
+    section_id: str | None = Query(None),
+    ar_id: str | None = Query(None),
+    _user: User = Depends(require_roles("PKD")),
+    db: Session = Depends(get_db),
+):
+    stmt = select(WPMaster).options(
+        joinedload(WPMaster.assigned_section),
+        joinedload(WPMaster.assigned_ar),
+    )
+    if section_id:
+        sec_tokens = [t.strip() for t in section_id.split(",") if t.strip()]
+        sec_ids = [int(t) for t in sec_tokens if t.isdigit()]
+        conds = []
+        if sec_ids:
+            conds.append(WPMaster.assigned_section_id.in_(sec_ids))
+        if "UNASSIGNED" in sec_tokens:
+            conds.append(WPMaster.assigned_section_id.is_(None))
+        if conds:
+            stmt = stmt.where(or_(*conds) if len(conds) > 1 else conds[0])
+    if ar_id:
+        ar_tokens = [t.strip() for t in ar_id.split(",") if t.strip()]
+        ar_ids_list = [int(t) for t in ar_tokens if t.isdigit()]
+        conds = []
+        if ar_ids_list:
+            conds.append(WPMaster.assigned_ar_id.in_(ar_ids_list))
+        if "UNASSIGNED" in ar_tokens:
+            conds.append(WPMaster.assigned_ar_id.is_(None))
+        if conds:
+            stmt = stmt.where(or_(*conds) if len(conds) > 1 else conds[0])
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                WPMaster.npwp_nik.ilike(q),
+                WPMaster.npwp16.ilike(q),
+                WPMaster.nik.ilike(q),
+                WPMaster.nama_wp.ilike(q),
+                WPMaster.kabupaten.ilike(q),
+                WPMaster.kecamatan.ilike(q),
+                WPMaster.kelurahan.ilike(q),
+            )
+        )
+    rows_orm = list(db.scalars(stmt.order_by(WPMaster.id.asc())).all())
+    headers = [
+        "NPWP", "NPWP16", "NOMOR_IDENTITAS_AKTA", "NAMA_WP", "ALAMAT",
+        "KELURAHAN", "KECAMATAN", "KOTA", "STATUS_WP", "JENIS_WP",
+        "SEKSI", "NIP_AR", "NAMA_AR",
+    ]
+    rows = [
+        [
+            wp.npwp_nik or "",
+            wp.npwp16 or "",
+            wp.nik or "",
+            wp.nama_wp,
+            wp.alamat or "",
+            wp.kelurahan or "",
+            wp.kecamatan or "",
+            wp.kabupaten or "",
+            wp.status_wp or "",
+            wp.jenis_wp or "",
+            wp.assigned_section.name if wp.assigned_section else "",
+            (wp.assigned_ar.nip if wp.assigned_ar else wp.nip_ar_raw) or "",
+            (wp.assigned_ar.nama if wp.assigned_ar else wp.nama_ar_raw) or "",
+        ]
+        for wp in rows_orm
+    ]
+    data = _build_template_xlsx("Master WP", headers, rows, text_cols={1, 2, 3, 12})
+    fname = "Master_File_WP.xlsx"
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
+    )
+
+
 @router.post("/admin/wp/import")
 async def import_wp_file(
     request: Request,
@@ -1236,7 +1365,7 @@ async def import_wp_file(
     Recognized DJP headers: NPWP, NPWP16, NOMOR_IDENTITAS_AKTA, NAMA_WP, ALAMAT,
     KELURAHAN, KECAMATAN, KOTA, STATUS_WP, JENIS_WP, NIP_AR, NAMA_AR.
     """
-    raw = await file.read()
+    raw = await _read_admin_upload_limited(file, settings.max_upload_bytes)
     fname = (file.filename or "").lower()
     rows_dicts: list[dict[str, str]] = []
     if fname.endswith(".csv"):

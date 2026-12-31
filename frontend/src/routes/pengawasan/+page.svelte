@@ -20,6 +20,7 @@
 	} from '$lib/format';
 	import { onMount } from 'svelte';
 	import type {
+		ARRecord,
 		BreakdownItem,
 		DashboardFilter,
 		DashboardSummary,
@@ -33,6 +34,8 @@
 	let selectedYear = $state(defaultYear);
 	let selectedMonths = $state<number[]>([]);
 	let selectedPpatId = $state<number | null>(null);
+	let selectedArIds = $state<number[]>([]);
+	let arList = $state<ARRecord[]>([]);
 	let selectedJenis = $state<JenisTransaksiCode | null>(null);
 	let selectedKecs = $state<string[]>([]);
 	let selectedKels = $state<string[]>([]);
@@ -40,15 +43,23 @@
 	let exportBanner = $state('');
 
 	function capture() {
-		return { selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKecs, selectedKels, trendMetric };
+		return { selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedArIds, selectedKecs, selectedKels, trendMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedKecs, selectedKels, trendMetric } = value);
+			({ selectedYear, selectedMonths, selectedJenis, selectedPpatId, selectedArIds, selectedKecs, selectedKels, trendMetric } = value);
 		}
 	};
+
+	const arOptions = $derived(
+		arList.map((a) => ({
+			value: a.id,
+			label: a.nama,
+			sublabel: a.nip || undefined
+		}))
+	);
 
 	const selectedMonth = $derived(selectedMonths.length === 1 ? selectedMonths[0] : null);
 	const filter = $derived<DashboardFilter>({
@@ -56,6 +67,7 @@
 		month: selectedMonth,
 		months: selectedMonths.length ? selectedMonths : undefined,
 		ppat_id: selectedPpatId,
+		ar_ids: selectedArIds.length ? selectedArIds : undefined,
 		jenis_transaksi_code: selectedJenis,
 		objek_kecs: selectedKecs.length ? selectedKecs : undefined,
 		objek_desa_kels: selectedKels.length ? selectedKels : undefined
@@ -87,6 +99,7 @@
 	onMount(() => {
 		if (appService.isLiveApi && appService.currentUser) {
 			appService.hydrateFromBackend();
+			appService.fetchArList().then((rows) => (arList = rows)).catch(() => null);
 		}
 	});
 
@@ -394,6 +407,18 @@
 			{/each}
 		</select>
 
+		{#if arOptions.length > 0 || selectedArIds.length > 0}
+			<MultiSelect
+				options={arOptions}
+				selected={selectedArIds}
+				placeholder="Semua AR"
+				searchPlaceholder="Cari nama AR..."
+				onchange={(vals) => {
+					selectedArIds = vals;
+				}}
+			/>
+		{/if}
+
 		<MultiSelect
 			options={(breakdowns.distinctKecamatan ?? []).map((k) => ({ value: k, label: k }))}
 			selected={selectedKecs}
@@ -429,7 +454,7 @@
 			{/each}
 		</select>
 
-		{#if selectedPpatId || selectedKecs.length > 0 || selectedKels.length > 0 || selectedJenis || selectedMonths.length > 0 || selectedYear !== defaultYear}
+		{#if selectedPpatId || selectedArIds.length > 0 || selectedKecs.length > 0 || selectedKels.length > 0 || selectedJenis || selectedMonths.length > 0 || selectedYear !== defaultYear}
 			<button
 				type="button"
 				class="btn-link"
@@ -437,6 +462,7 @@
 					selectedYear = defaultYear;
 					selectedMonths = [];
 					selectedPpatId = null;
+					selectedArIds = [];
 					selectedKecs = [];
 					selectedKels = [];
 					selectedJenis = null;
@@ -703,6 +729,7 @@
 			year={selectedYear}
 			{selectedMonth}
 			showSection={appService.currentUser?.role === 'PKD'}
+			ppatIds={selectedPpatId ? [selectedPpatId] : []}
 			onSelectCell={(ppatId, month) => {
 				selectedPpatId = ppatId;
 				selectedMonths = [month];
@@ -784,6 +811,7 @@
 			year={selectedYear}
 			{selectedMonth}
 			showSection={appService.currentUser?.role === 'PKD'}
+			ppatIds={selectedPpatId ? [selectedPpatId] : []}
 			onSelectCell={(ppatId, month) => {
 				selectedPpatId = ppatId;
 				selectedMonths = [month];

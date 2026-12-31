@@ -135,6 +135,16 @@
 			errorMsg = err instanceof Error ? err.message : 'Gagal mengunduh contoh file Excel.';
 		}
 	}
+
+	async function exportArExcel() {
+		errorMsg = '';
+		try {
+			const fname = await appService.downloadAdminExport('ar');
+			noticeMsg = `Ekspor selesai: ${fname}`;
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal mengekspor Master File AR.';
+		}
+	}
 </script>
 
 <svelte:head>
@@ -149,6 +159,9 @@
 		</p>
 	</div>
 	<div class="title-actions">
+		<button type="button" class="btn" onclick={exportArExcel} disabled={arList.length === 0}>
+			Ekspor Excel
+		</button>
 		<button type="button" class="btn" onclick={downloadTemplateXlsx}>
 			Contoh Excel (.xlsx)
 		</button>

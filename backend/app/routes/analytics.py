@@ -353,6 +353,7 @@ def dashboard_summary(
     objek_kecs: str | None = Query(None),
     objek_desa_kel: str | None = Query(None),
     objek_desa_kels: str | None = Query(None),
+    ar_ids: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -379,6 +380,7 @@ def dashboard_summary(
         objek_kecs=objek_kecs,
         objek_desa_kel=objek_desa_kel,
         objek_desa_kels=objek_desa_kels,
+        ar_ids=ar_ids,
     )
     (
         total_akta,
@@ -510,6 +512,7 @@ def dashboard_trends(
     objek_kecs: str | None = Query(None),
     objek_desa_kel: str | None = Query(None),
     objek_desa_kels: str | None = Query(None),
+    ar_ids: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -534,6 +537,7 @@ def dashboard_trends(
         objek_kecs=objek_kecs,
         objek_desa_kel=objek_desa_kel,
         objek_desa_kels=objek_desa_kels,
+        ar_ids=ar_ids,
     ).group_by(PPATTransaction.period_month)
     by_month = {int(row[0]): row for row in db.execute(stmt).all()}
 
@@ -568,6 +572,7 @@ def dashboard_breakdown(
     objek_kecs: str | None = Query(None),
     objek_desa_kel: str | None = Query(None),
     objek_desa_kels: str | None = Query(None),
+    ar_ids: str | None = Query(None),
     user: User = Depends(require_roles("PENGAWASAN", "PKD")),
     db: Session = Depends(get_db),
 ):
@@ -597,6 +602,7 @@ def dashboard_breakdown(
             objek_kecs=objek_kecs,
             objek_desa_kel=objek_desa_kel,
             objek_desa_kels=objek_desa_kels,
+            ar_ids=ar_ids,
         ).group_by(*group_cols)
         n = len(select_cols)
         items = []
@@ -693,14 +699,13 @@ def dashboard_breakdown(
     }
 
 
-@router.get("/dashboard/compliance")
-def dashboard_compliance(
-    year: int = Query(2026),
-    section_id: str | None = Query(None),
-    ppat_ids: str | None = Query(None),
-    user: User = Depends(require_roles("PENGAWASAN", "PKD")),
-    db: Session = Depends(get_db),
-):
+def _compute_compliance_rows(
+    db: Session,
+    user: User,
+    year: int,
+    section_id: str | None = None,
+    ppat_ids: str | None = None,
+) -> list[dict[str, Any]]:
     eff_scope = _resolve_section_scope(user, section_id)
     stmt = (
         select(PPATMaster)
@@ -823,6 +828,378 @@ def dashboard_compliance(
             "months": months,
         })
     return out
+
+
+@router.get("/dashboard/compliance")
+def dashboard_compliance(
+    year: int = Query(2026),
+    section_id: str | None = Query(None),
+    ppat_ids: str | None = Query(None),
+    user: User = Depends(require_roles("PENGAWASAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    return _compute_compliance_rows(db, user, year, section_id, ppat_ids)
+
+
+@router.get("/dashboard/compliance/export")
+def export_compliance_excel(
+    year: int = Query(2026),
+    section_id: str | None = Query(None),
+    ppat_ids: str | None = Query(None),
+    user: User = Depends(require_roles("PENGAWASAN", "PKD")),
+    db: Session = Depends(get_db),
+):
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    rows = _compute_compliance_rows(db, user, year, section_id, ppat_ids)
+    show_section = user.role == "PKD"
+
+    # Collect jenis columns ordered by total count descending (fallback to core 4 if empty)
+    jenis_totals: dict[str, int] = {}
+    for r in rows:
+        for j in r["jenis_breakdown"]:
+            jenis_totals[j["code"]] = jenis_totals.get(j["code"], 0) + int(j["count"])
+    jenis_codes = [k for k, _ in sorted(jenis_totals.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if not jenis_codes:
+        jenis_codes = ["PENJUALAN", "APHT", "HIBAH", "WARIS"]
+
+    # Style palette matching SIPPAT 734 theme
+    navy_fill = PatternFill("solid", fgColor="061F49")
+    blue_fill = PatternFill("solid", fgColor="1157B0")
+    sub_fill = PatternFill("solid", fgColor="F1F5F9")
+    zebra_fill = PatternFill("solid", fgColor="F8FAFC")
+    white_fill = PatternFill("solid", fgColor="FFFFFF")
+    pos_fill = PatternFill("solid", fgColor="DCFCE7")
+    miss_fill = PatternFill("solid", fgColor="F1F5F9")
+    total_fill = PatternFill("solid", fgColor="E0ECFF")
+
+    thin = Side(style="thin", color="CBD5E1")
+    med_navy = Side(style="medium", color="061F49")
+    border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+    border_total = Border(left=thin, right=thin, top=med_navy, bottom=med_navy)
+
+    font_title = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    font_sub = Font(name="Calibri", size=10, italic=True, color="334155")
+    font_hdr = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_body = Font(name="Calibri", size=10, color="0F172A")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_pos = Font(name="Calibri", size=10, bold=True, color="166534")
+    font_miss = Font(name="Calibri", size=10, color="94A3B8")
+    font_total = Font(name="Calibri", size=10, bold=True, color="061F49")
+
+    align_c = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    align_l = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    align_r = Alignment(horizontal="right", vertical="center")
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = f"Kepatuhan {year}"
+    ws.views.sheetView[0].showGridLines = False
+
+    # Dynamic column layout
+    meta_cols = ["No", "NIK Notaris", "Nama PPAT / Notaris"]
+    if show_section:
+        meta_cols.append("Seksi Pengawasan")
+    meta_cols.extend(["AR", "Kabupaten"])
+    n_meta = len(meta_cols)
+    month_start = n_meta + 1
+    month_end = month_start + 11
+    col_bulan_lapor = month_end + 1
+    col_total_akta = month_end + 2
+    jenis_start = col_total_akta + 1
+    jenis_end = jenis_start + len(jenis_codes) - 1
+    last_col = jenis_end
+    last_letter = get_column_letter(last_col)
+
+    # Banner & subtitle
+    scope_desc = (
+        "Seluruh Seksi Pengawasan"
+        if user.role == "PKD" and not section_id
+        else (f"Seksi Filter: {section_id}" if user.role == "PKD" else (rows[0]["section_name"] if rows and rows[0]["section_name"] else "Seksi Pengawasan"))
+    )
+    ws.merge_cells(f"A1:{last_letter}1")
+    c_t = ws["A1"]
+    c_t.value = f"KEPATUHAN PELAPORAN PPAT TAHUN {year}"
+    c_t.fill = navy_fill
+    c_t.font = font_title
+    c_t.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[1].height = 30
+
+    ws.merge_cells(f"A2:{last_letter}2")
+    c_s = ws["A2"]
+    c_s.value = f"KPP Pratama Batulicin  ·  Lingkup: {scope_desc}  ·  Jumlah PPAT Aktif: {len(rows)}"
+    c_s.fill = sub_fill
+    c_s.font = font_sub
+    c_s.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[2].height = 20
+    ws.row_dimensions[3].height = 8
+
+    # Grouped headers (rows 4 & 5)
+    for i, label in enumerate(meta_cols, start=1):
+        ws.merge_cells(start_row=4, start_column=i, end_row=5, end_column=i)
+        cell = ws.cell(row=4, column=i, value=label)
+        cell.fill = navy_fill
+        cell.font = font_hdr
+        cell.alignment = align_c
+        ws.cell(row=4, column=i).border = border_cell
+        ws.cell(row=5, column=i).border = border_cell
+
+    ws.merge_cells(start_row=4, start_column=month_start, end_row=4, end_column=month_end)
+    m_hdr = ws.cell(row=4, column=month_start, value=f"Bulan Pelaporan ({year})")
+    m_hdr.fill = blue_fill
+    m_hdr.font = font_hdr
+    m_hdr.alignment = align_c
+    for col in range(month_start, month_end + 1):
+        ws.cell(row=4, column=col).border = border_cell
+        sub_c = ws.cell(row=5, column=col, value=MONTH_SHORT_ID[col - month_start])
+        sub_c.fill = navy_fill
+        sub_c.font = font_hdr
+        sub_c.alignment = align_c
+        sub_c.border = border_cell
+
+    for col, label in ((col_bulan_lapor, "Bulan\nLapor"), (col_total_akta, "Total\nAkta")):
+        ws.merge_cells(start_row=4, start_column=col, end_row=5, end_column=col)
+        c = ws.cell(row=4, column=col, value=label)
+        c.fill = navy_fill
+        c.font = font_hdr
+        c.alignment = align_c
+        ws.cell(row=4, column=col).border = border_cell
+        ws.cell(row=5, column=col).border = border_cell
+
+    ws.merge_cells(start_row=4, start_column=jenis_start, end_row=4, end_column=jenis_end)
+    j_hdr = ws.cell(row=4, column=jenis_start, value="Rincian Jenis Transaksi (Jumlah Akta)")
+    j_hdr.fill = blue_fill
+    j_hdr.font = font_hdr
+    j_hdr.alignment = align_c
+    for idx_j, code in enumerate(jenis_codes):
+        col = jenis_start + idx_j
+        ws.cell(row=4, column=col).border = border_cell
+        sub_j = ws.cell(row=5, column=col, value=JENIS_TRANSAKSI_LABELS.get(code, code))
+        sub_j.fill = navy_fill
+        sub_j.font = font_hdr
+        sub_j.alignment = align_c
+        sub_j.border = border_cell
+
+    ws.row_dimensions[4].height = 24
+    ws.row_dimensions[5].height = 26
+
+    # Data rows
+    start_data_row = 6
+    for idx, r in enumerate(rows):
+        row_num = start_data_row + idx
+        fill_row = zebra_fill if idx % 2 == 1 else white_fill
+        meta_vals: list[Any] = [idx + 1, str(r["nik_notaris"]), r["nama_notaris"]]
+        if show_section:
+            meta_vals.append(r["section_name"] or "Belum ditugaskan")
+        meta_vals.extend([r["ar_name"] or "—", r["kabupaten"] or "—"])
+
+        for col, val in enumerate(meta_vals, start=1):
+            c = ws.cell(row=row_num, column=col, value=val)
+            c.fill = fill_row
+            c.font = font_bold if col == 3 else font_body
+            c.border = border_cell
+            if col == 1:
+                c.alignment = align_c
+            elif col == 2:
+                c.alignment = align_c
+                c.number_format = "@"
+            else:
+                c.alignment = align_l
+
+        by_month = {m["month"]: m for m in r["months"]}
+        for m_no in range(1, 13):
+            col = month_start + m_no - 1
+            m_info = by_month.get(m_no)
+            if m_info and m_info["status"] == "REPORTED":
+                c = ws.cell(row=row_num, column=col, value=int(m_info["akta_count"] or 0))
+                c.fill = pos_fill
+                c.font = font_pos
+                c.number_format = "#,##0"
+            else:
+                c = ws.cell(row=row_num, column=col, value="—")
+                c.fill = miss_fill
+                c.font = font_miss
+            c.alignment = align_c
+            c.border = border_cell
+
+        cb = ws.cell(row=row_num, column=col_bulan_lapor, value=f"{r['reported_months']}/12")
+        cb.fill = fill_row
+        cb.font = font_bold
+        cb.alignment = align_c
+        cb.border = border_cell
+
+        ct = ws.cell(row=row_num, column=col_total_akta, value=int(r["total_akta_year"] or 0))
+        ct.fill = fill_row
+        ct.font = font_bold
+        ct.alignment = align_r
+        ct.number_format = "#,##0"
+        ct.border = border_cell
+
+        j_map = {j["code"]: int(j["count"]) for j in r["jenis_breakdown"]}
+        for idx_j, code in enumerate(jenis_codes):
+            col = jenis_start + idx_j
+            cnt = j_map.get(code, 0)
+            cj = ws.cell(row=row_num, column=col, value=cnt if cnt > 0 else "—")
+            cj.fill = fill_row
+            cj.font = font_body if cnt > 0 else font_miss
+            cj.alignment = align_c
+            if cnt > 0:
+                cj.number_format = "#,##0"
+            cj.border = border_cell
+
+        ws.row_dimensions[row_num].height = 22
+
+    # Total row with SUM formulas
+    tot_row = start_data_row + len(rows)
+    ws.merge_cells(start_row=tot_row, start_column=1, end_row=tot_row, end_column=n_meta)
+    lbl = ws.cell(row=tot_row, column=1, value="TOTAL KESELURUHAN")
+    lbl.fill = total_fill
+    lbl.font = font_total
+    lbl.alignment = Alignment(horizontal="right", vertical="center")
+    for col in range(1, n_meta + 1):
+        ws.cell(row=tot_row, column=col).border = border_total
+        ws.cell(row=tot_row, column=col).fill = total_fill
+
+    if rows:
+        end_data_row = tot_row - 1
+        for col in [*range(month_start, month_end + 1), col_total_akta, *range(jenis_start, jenis_end + 1)]:
+            ltr = get_column_letter(col)
+            c = ws.cell(row=tot_row, column=col, value=f"=SUM({ltr}{start_data_row}:{ltr}{end_data_row})")
+            c.fill = total_fill
+            c.font = font_total
+            c.alignment = align_r if col == col_total_akta else align_c
+            c.number_format = "#,##0"
+            c.border = border_total
+    cb_tot = ws.cell(row=tot_row, column=col_bulan_lapor, value=f"{sum(r['reported_months'] for r in rows)}/{len(rows) * 12}")
+    cb_tot.fill = total_fill
+    cb_tot.font = font_total
+    cb_tot.alignment = align_c
+    cb_tot.border = border_total
+    ws.row_dimensions[tot_row].height = 24
+
+    # Column widths
+    ws.column_dimensions["A"].width = 5
+    ws.column_dimensions["B"].width = 19
+    ws.column_dimensions["C"].width = 30
+    cur_c = 4
+    if show_section:
+        ws.column_dimensions[get_column_letter(cur_c)].width = 20
+        cur_c += 1
+    ws.column_dimensions[get_column_letter(cur_c)].width = 22
+    ws.column_dimensions[get_column_letter(cur_c + 1)].width = 18
+    for col in range(month_start, month_end + 1):
+        ws.column_dimensions[get_column_letter(col)].width = 6.5
+    ws.column_dimensions[get_column_letter(col_bulan_lapor)].width = 10
+    ws.column_dimensions[get_column_letter(col_total_akta)].width = 10
+    for idx_j, code in enumerate(jenis_codes):
+        col = jenis_start + idx_j
+        lbl_len = len(JENIS_TRANSAKSI_LABELS.get(code, code))
+        ws.column_dimensions[get_column_letter(col)].width = max(11, min(lbl_len + 3, 18))
+
+    ws.freeze_panes = "D6"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_title_rows = "4:5"
+    ws.page_margins.left = 0.25
+    ws.page_margins.right = 0.25
+    ws.page_margins.top = 0.4
+    ws.page_margins.bottom = 0.4
+
+    # Sheet 2: Rincian Jenis per PPAT
+    ws2 = wb.create_sheet(title="Rincian Jenis")
+    ws2.views.sheetView[0].showGridLines = False
+    d_headers = ["No", "NIK Notaris", "Nama PPAT / Notaris"]
+    if show_section:
+        d_headers.append("Seksi Pengawasan")
+    d_headers.extend(["AR", "Kabupaten", "Jenis Transaksi", "Jumlah Akta", "Porsi (%)"])
+    d_last = get_column_letter(len(d_headers))
+
+    ws2.merge_cells(f"A1:{d_last}1")
+    t2 = ws2["A1"]
+    t2.value = f"RINCIAN JENIS TRANSAKSI PER PPAT TAHUN {year}"
+    t2.fill = navy_fill
+    t2.font = font_title
+    t2.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws2.row_dimensions[1].height = 28
+
+    ws2.merge_cells(f"A2:{d_last}2")
+    s2 = ws2["A2"]
+    s2.value = f"KPP Pratama Batulicin  ·  Lingkup: {scope_desc}"
+    s2.fill = sub_fill
+    s2.font = font_sub
+    s2.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws2.row_dimensions[2].height = 19
+    ws2.row_dimensions[3].height = 8
+
+    for i, h in enumerate(d_headers, start=1):
+        ch = ws2.cell(row=4, column=i, value=h)
+        ch.fill = navy_fill
+        ch.font = font_hdr
+        ch.alignment = align_c
+        ch.border = border_cell
+    ws2.row_dimensions[4].height = 24
+
+    r2 = 5
+    seq = 1
+    for p_idx, r in enumerate(rows):
+        total_p = int(r["total_akta_year"] or 0) or 1
+        bg = zebra_fill if p_idx % 2 == 1 else white_fill
+        items = r["jenis_breakdown"] or [{"label": "Belum ada transaksi", "count": 0}]
+        for j in items:
+            vals: list[Any] = [seq, str(r["nik_notaris"]), r["nama_notaris"]]
+            if show_section:
+                vals.append(r["section_name"] or "Belum ditugaskan")
+            cnt = int(j["count"] or 0)
+            vals.extend([r["ar_name"] or "—", r["kabupaten"] or "—", j["label"], cnt, cnt / total_p if cnt > 0 else 0.0])
+            for c_i, v in enumerate(vals, start=1):
+                cell = ws2.cell(row=r2, column=c_i, value=v)
+                cell.fill = bg
+                cell.font = font_body if cnt > 0 else font_miss
+                cell.border = border_cell
+                if c_i in (1, 2):
+                    cell.alignment = align_c
+                    if c_i == 2:
+                        cell.number_format = "@"
+                elif c_i == len(d_headers) - 1:
+                    cell.alignment = align_r
+                    cell.number_format = "#,##0"
+                elif c_i == len(d_headers):
+                    cell.alignment = align_r
+                    cell.number_format = "0.00%"
+                else:
+                    cell.alignment = align_l
+            ws2.row_dimensions[r2].height = 20
+            r2 += 1
+            seq += 1
+
+    d_widths = [5, 19, 30] + ([20] if show_section else []) + [22, 18, 22, 12, 12]
+    for i, w in enumerate(d_widths, start=1):
+        ws2.column_dimensions[get_column_letter(i)].width = w
+    ws2.freeze_panes = "A5"
+    ws2.page_setup.orientation = ws2.ORIENTATION_LANDSCAPE
+    ws2.page_setup.paperSize = ws2.PAPERSIZE_A4
+    ws2.sheet_properties.pageSetUpPr.fitToPage = True
+    ws2.page_setup.fitToWidth = 1
+    ws2.page_setup.fitToHeight = 0
+    ws2.print_title_rows = "4:4"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    filename = f"Kepatuhan_Pelaporan_PPAT_{year}.xlsx"
+    return StreamingResponse(
+        io.BytesIO(buf.getvalue()),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "X-Export-Count": str(len(rows)),
+            "Access-Control-Expose-Headers": "Content-Disposition, X-Export-Count",
+        },
+    )
 
 
 @router.get("/transactions")

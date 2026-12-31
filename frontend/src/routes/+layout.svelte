@@ -11,6 +11,37 @@
 	let mobileMenuOpen = $state(false);
 	let sidebarCollapsed = $state(false);
 	let searchText = $state('');
+	let showPwModal = $state(false);
+	let pwCurrent = $state('');
+	let pwNew = $state('');
+	let pwConfirm = $state('');
+	let pwError = $state('');
+	let pwSaving = $state(false);
+
+	async function submitChangePassword(e: SubmitEvent) {
+		e.preventDefault();
+		pwError = '';
+		if (pwNew.trim().length < 6) {
+			pwError = 'Password baru minimal 6 karakter.';
+			return;
+		}
+		if (pwNew !== pwConfirm) {
+			pwError = 'Konfirmasi password baru tidak sama.';
+			return;
+		}
+		pwSaving = true;
+		try {
+			await appService.changePassword(pwCurrent, pwNew);
+			showPwModal = false;
+			pwCurrent = '';
+			pwNew = '';
+			pwConfirm = '';
+		} catch (err) {
+			pwError = err instanceof Error ? err.message : 'Gagal mengganti password.';
+		} finally {
+			pwSaving = false;
+		}
+	}
 	let openMenuButton = $state<HTMLButtonElement>();
 	let closeMenuButton = $state<HTMLButtonElement>();
 
@@ -388,6 +419,27 @@
 						<span>{user.nip ?? user.username}</span>
 					</div>
 				</div>
+				{#if appService.isLiveApi}
+					<button
+						type="button"
+						class="topbar-logout"
+						onclick={() => {
+							pwError = '';
+							pwCurrent = '';
+							pwNew = '';
+							pwConfirm = '';
+							showPwModal = true;
+						}}
+						title="Ganti password akun"
+						aria-label="Ganti password akun"
+					>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+							<rect x="4" y="11" width="16" height="9" rx="2" />
+							<path d="M8 11V8a4 4 0 0 1 8 0v3" stroke-linecap="round" />
+						</svg>
+						<span class="desktop-only">Password</span>
+					</button>
+				{/if}
 				<button type="button" class="topbar-logout" onclick={handleLogout} title="Keluar dari akun">
 					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
 						<path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m1-8h11m-4-4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -399,6 +451,46 @@
 
 		<div class="frame-sheet-wrap">
 			<main class="work-sheet">
+				{#if showPwModal}
+					<div
+						class="modal-backdrop"
+						role="presentation"
+						onclick={(e) => {
+							if (e.target === e.currentTarget) showPwModal = false;
+						}}
+					>
+						<form
+							class="modal-dialog"
+							style="width: min(420px, 100%); display: grid; gap: 14px;"
+							onsubmit={submitChangePassword}
+						>
+							<h2 style="font-size: 18px; font-weight: 600;">Ganti password</h2>
+							{#if pwError}
+								<div role="alert" style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 13px;">
+									{pwError}
+								</div>
+							{/if}
+							<div class="form-field">
+								<label for="pw-cur">Password lama</label>
+								<input id="pw-cur" class="form-input" type="password" required bind:value={pwCurrent} />
+							</div>
+							<div class="form-field">
+								<label for="pw-new">Password baru (min. 6 karakter)</label>
+								<input id="pw-new" class="form-input" type="password" required minlength="6" bind:value={pwNew} />
+							</div>
+							<div class="form-field">
+								<label for="pw-cfm">Ulangi password baru</label>
+								<input id="pw-cfm" class="form-input" type="password" required minlength="6" bind:value={pwConfirm} />
+							</div>
+							<div style="display: flex; justify-content: flex-end; gap: 8px;">
+								<button type="button" class="btn" onclick={() => (showPwModal = false)}>Batal</button>
+								<button type="submit" class="btn btn-primary" disabled={pwSaving}>
+									{pwSaving ? 'Menyimpan…' : 'Simpan password'}
+								</button>
+							</div>
+						</form>
+					</div>
+				{/if}
 				{#if isForbidden}
 					<div class="panel" style="max-width: 540px;">
 						<div class="panel-header">

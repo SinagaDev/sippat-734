@@ -19,6 +19,7 @@
 	let editPpatId = $state<number | ''>('');
 	let editMonth = $state(1);
 	let editYear = $state(new Date().getFullYear());
+	let editManualCounts = $state<Record<string, number>>({});
 	let editSaving = $state(false);
 	let deleteTarget = $state<ReportBatch | null>(null);
 	let uploadingBatchId = $state<number | null>(null);
@@ -100,6 +101,25 @@
 		editPpatId = b.ppat_id ?? '';
 		editMonth = b.period_month;
 		editYear = b.period_year;
+		const baseCounts: Record<string, number> = { APHT: 0, PENJUALAN: 0, HIBAH: 0, WARIS: 0 };
+		for (const [k, v] of Object.entries(b.manual_jenis_counts ?? {})) {
+			baseCounts[k] = Number(v) || 0;
+		}
+		editManualCounts = baseCounts;
+	}
+
+	async function handleDeleteBatchPdf(b: ReportBatch) {
+		errorMsg = '';
+		try {
+			await appService.deleteLetterPdf(b.id);
+			if (editingBatch?.id === b.id) {
+				editingBatch = { ...editingBatch, letter_pdf_filename: null };
+			}
+			feedback = `Lampiran PDF pada batch #${b.id} berhasil dihapus.`;
+			setTimeout(() => (feedback = ''), 4000);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Gagal menghapus lampiran PDF.';
+		}
 	}
 
 	async function handleSaveBatchEdit(e: SubmitEvent) {
@@ -108,10 +128,18 @@
 		editSaving = true;
 		errorMsg = '';
 		try {
+			const cleanCounts: Record<string, number> = {};
+			if (!hasExcel(editingBatch)) {
+				for (const [k, v] of Object.entries(editManualCounts)) {
+					const n = Math.floor(Number(v));
+					if (n > 0) cleanCounts[k] = n;
+				}
+			}
 			await appService.updateBatch(editingBatch.id, {
 				ppat_id: editPpatId ? Number(editPpatId) : undefined,
 				period_year: Number(editYear),
-				period_month: Number(editMonth)
+				period_month: Number(editMonth),
+				...(!hasExcel(editingBatch) ? { manual_jenis_counts: cleanCounts } : {})
 			});
 			feedback = `Batch #${editingBatch.id} berhasil diperbarui.`;
 			editingBatch = null;
@@ -452,6 +480,56 @@
 						<input id="eb-year" class="form-input num" type="number" min="2000" max="2100" required bind:value={editYear} />
 					</div>
 				</div>
+				{#if !hasExcel(editingBatch)}
+					<div style="padding-top: 8px; border-top: 1px solid var(--rule);">
+						<div style="font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px;">
+							Jumlah akta manual (batch PDF saja)
+						</div>
+						<div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;">
+							{#each Object.keys(editManualCounts) as code (code)}
+								<div class="form-field">
+									<label for="eb-mc-{code}">{code}</label>
+									<input id="eb-mc-{code}" class="form-input num" type="number" min="0" step="1" bind:value={editManualCounts[code]} />
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
+				{#if editingBatch.letter_pdf_filename && appService.isLiveApi}
+					<div style="padding: 10px 12px; border-radius: var(--radius-control); background: var(--raised); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+						<span style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px;" title={editingBatch.letter_pdf_filename}>
+							PDF: <strong>{editingBatch.letter_pdf_filename}</strong>
+						</span>
+						<div style="display: flex; gap: 6px; align-items: center;">
+							<label class="btn" style="height: 28px; padding: 0 8px; font-size: 11px; cursor: pointer;">
+								Ganti PDF
+								<input
+									type="file"
+									accept="application/pdf,.pdf"
+									style="display: none;"
+									onchange={(e) => {
+										const input = e.currentTarget as HTMLInputElement;
+										const f = input.files?.[0];
+										if (f && editingBatch) {
+											handleAttachPdf(editingBatch, f).then(() => {
+												if (editingBatch) editingBatch = { ...editingBatch, letter_pdf_filename: f.name };
+											});
+										}
+										input.value = '';
+									}}
+								/>
+							</label>
+							<button
+								type="button"
+								class="btn btn-danger"
+								style="height: 28px; padding: 0 8px; font-size: 11px;"
+								onclick={() => editingBatch && handleDeleteBatchPdf(editingBatch)}
+							>
+								Hapus PDF
+							</button>
+						</div>
+					</div>
+				{/if}
 			</div>
 			<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
 				<button type="button" class="btn" onclick={() => (editingBatch = null)}>Batal</button>

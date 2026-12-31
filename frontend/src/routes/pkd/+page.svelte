@@ -6,6 +6,7 @@
 	import MultiSelect from '$lib/components/MultiSelect.svelte';
 	import PeriodRangePicker from '$lib/components/PeriodRangePicker.svelte';
 	import type {
+		ARRecord,
 		BreakdownItem,
 		ComplianceRow,
 		DashboardFilter,
@@ -32,21 +33,38 @@
 	let selectedYear = $state(defaultYear);
 	let selectedMonths = $state<number[]>([]);
 	let selectedSection = $state<SectionKey[]>([]);
+	let selectedArIds = $state<number[]>([]);
+	let arList = $state<ARRecord[]>([]);
 	let selectedPpatIds = $state<number[]>([]);
 	let trendMetric = $state<'setoran' | 'nilai' | 'akta'>('setoran');
 	let sectionMetric = $state<'setoran' | 'nilai'>('setoran');
 	let exportInfo = $state('');
 
 	function capture() {
-		return { selectedYear, selectedMonths, selectedSection, selectedPpatIds, trendMetric, sectionMetric };
+		return { selectedYear, selectedMonths, selectedSection, selectedArIds, selectedPpatIds, trendMetric, sectionMetric };
 	}
 
 	export const snapshot = {
 		capture,
 		restore(value: ReturnType<typeof capture>) {
-			({ selectedYear, selectedMonths, selectedSection, selectedPpatIds, trendMetric, sectionMetric } = value);
+			({ selectedYear, selectedMonths, selectedSection, selectedArIds, selectedPpatIds, trendMetric, sectionMetric } = value);
 		}
 	};
+
+	const arOptions = $derived.by<MultiSelectOption<number>[]>(() => {
+		const pickedSecIds = selectedSection.filter((v): v is number => typeof v === 'number');
+		const onlyUnassigned = selectedSection.length === 1 && selectedSection[0] === 'UNASSIGNED';
+		const eligible = onlyUnassigned
+			? []
+			: pickedSecIds.length > 0
+				? arList.filter((a) => a.section_id !== null && pickedSecIds.includes(a.section_id))
+				: arList;
+		return eligible.map((a) => ({
+			value: a.id,
+			label: a.nama,
+			sublabel: a.section_name ?? (a.nip || undefined)
+		}));
+	});
 
 	const ppatOptions = $derived<MultiSelectOption<number>[]>(
 		appService.db.ppats
@@ -68,6 +86,7 @@
 		month: selectedMonth,
 		months: selectedMonths.length ? selectedMonths : undefined,
 		section_ids: selectedSection,
+		ar_ids: selectedArIds.length ? selectedArIds : undefined,
 		ppat_ids: selectedPpatIds.length ? selectedPpatIds : undefined
 	});
 
@@ -94,6 +113,7 @@
 	onMount(() => {
 		if (appService.isLiveApi && appService.currentUser) {
 			appService.hydrateFromBackend();
+			appService.fetchArList().then((rows) => (arList = rows)).catch(() => null);
 		}
 	});
 
@@ -449,8 +469,22 @@
 						.map((p) => p.id)
 				);
 				selectedPpatIds = selectedPpatIds.filter((id) => allowed.has(id));
+				const allowedAr = new Set(arOptions.map((o) => o.value));
+				selectedArIds = selectedArIds.filter((id) => allowedAr.has(id));
 			}}
 		/>
+
+		{#if arOptions.length > 0 || selectedArIds.length > 0}
+			<MultiSelect
+				options={arOptions}
+				selected={selectedArIds}
+				placeholder="Semua AR"
+				searchPlaceholder="Cari nama / seksi AR..."
+				onchange={(ids) => {
+					selectedArIds = ids;
+				}}
+			/>
+		{/if}
 
 		<MultiSelect
 			options={ppatOptions}
@@ -729,6 +763,8 @@
 		year={selectedYear}
 		{selectedMonth}
 		showSection={true}
+		sectionIds={selectedSection}
+		ppatIds={selectedPpatIds}
 		onSelectCell={(ppat_id, month) => goto(detailUrl({ ...filter, ppat_id, month, months: [month] }))}
 	/>
 {/if}

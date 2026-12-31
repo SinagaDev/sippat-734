@@ -1132,6 +1132,22 @@ def update_batch_admin(
     batch.period_year = new_year
     batch.period_month = new_month
 
+    if payload.manual_jenis_counts is not None and not batch.stored_path:
+        clean_counts: dict[str, int] = {}
+        for k, v in payload.manual_jenis_counts.items():
+            if k not in JENIS_TRANSAKSI_LABELS:
+                continue
+            try:
+                cnt = int(v)
+            except (TypeError, ValueError):
+                continue
+            if cnt > 0:
+                clean_counts[k] = cnt
+        batch.manual_jenis_counts_json = clean_counts or None
+        total_manual = sum(clean_counts.values())
+        batch.total_rows = total_manual
+        batch.valid_rows = total_manual
+
     tx_updates: dict = {"period_year": new_year, "period_month": new_month}
     if batch.ppat_id is not None:
         tx_updates["ppat_id"] = batch.ppat_id

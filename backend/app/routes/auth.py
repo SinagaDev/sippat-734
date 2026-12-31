@@ -17,12 +17,13 @@ from ..models import (
     User,
     utcnow,
 )
-from ..schemas import LoginRequest
+from ..schemas import ChangePasswordRequest, LoginRequest
 from ..security import (
     clear_session_cookie,
     create_session_token,
     get_client_ip,
     get_current_user,
+    hash_password,
     record_audit,
     set_session_cookie,
     verify_password,
@@ -156,6 +157,32 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     loaded = db.scalar(select(User).options(joinedload(User.section)).where(User.id == user.id))
     return serialize_user(loaded or user)
+
+
+@router.post("/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Password lama tidak sesuai.")
+    new_pw = payload.new_password.strip()
+    if len(new_pw) < 6:
+        raise HTTPException(status_code=400, detail="Password baru minimal 6 karakter.")
+    user.password_hash = hash_password(new_pw)
+    record_audit(
+        db,
+        user,
+        "PASSWORD_CHANGE",
+        "USER",
+        str(user.id),
+        f'Pengguna "{user.username}" mengganti password sendiri',
+        get_client_ip(request),
+    )
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/bootstrap")

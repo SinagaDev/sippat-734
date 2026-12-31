@@ -1267,3 +1267,70 @@ def test_pdf_only_attach_excel_and_cross_section_wp_scoping(client: TestClient):
     _login(client, "pkd")
     client.delete(f"/api/v1/admin/wp/{r_wp.json()['id']}")
     client.delete(f"/api/v1/batches/{b_pdf['id']}")
+
+
+def test_audit_hardening_templates_exports_password_and_manual_edit(client: TestClient):
+    import json
+
+    # 1. Self-service password change (pengawasan4)
+    _login(client, "pengawasan4")
+    bad_pw = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "wrong", "new_password": "newpassword123"},
+    )
+    assert bad_pw.status_code == 400
+    ok_pw = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "batulicin734", "new_password": "newpassword123"},
+    )
+    assert ok_pw.status_code == 200
+    assert client.post(
+        "/api/v1/auth/login",
+        json={"username": "pengawasan4", "password": "newpassword123"},
+    ).status_code == 200
+    # Restore default password
+    assert client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "newpassword123", "new_password": "batulicin734"},
+    ).status_code == 200
+
+    # 2. Templates & Exports (AR, WP, Compliance)
+    _login(client, "pkd")
+    for url in (
+        "/api/v1/admin/ar/template",
+        "/api/v1/admin/wp/template",
+        "/api/v1/admin/ar/export",
+        "/api/v1/admin/wp/export",
+        "/api/v1/dashboard/compliance/export?year=2026",
+    ):
+        r = client.get(url)
+        assert r.status_code == 200, url
+        wb = openpyxl.load_workbook(io.BytesIO(r.content))
+        assert len(wb.sheetnames) >= 1
+        if "compliance/export" in url:
+            assert wb.sheetnames == ["Kepatuhan 2026", "Rincian Jenis"]
+
+    # 3. Edit manual_jenis_counts on a PDF-only batch
+    _login(client, "pelayanan")
+    r_pdf = client.post(
+        "/api/v1/uploads/pdf-only",
+        files={"file": ("surat_edit.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf")},
+        data={
+            "nama_notaris": "Notaris Edit Manual",
+            "period_year": "2026",
+            "period_month": "4",
+            "manual_jenis_counts": json.dumps({"APHT": 2}),
+        },
+    )
+    assert r_pdf.status_code == 200
+    bid = r_pdf.json()["id"]
+
+    _login(client, "pkd")
+    r_ed = client.patch(
+        f"/api/v1/batches/{bid}",
+        json={"manual_jenis_counts": {"APHT": 5, "PENJUALAN": 3}},
+    )
+    assert r_ed.status_code == 200, r_ed.text
+    assert r_ed.json()["total_rows"] == 8
+    assert r_ed.json()["manual_jenis_counts"] == {"APHT": 5, "PENJUALAN": 3}
+    client.delete(f"/api/v1/batches/{bid}")

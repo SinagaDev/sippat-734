@@ -1167,7 +1167,14 @@ class AppService {
 
 	async updateBatch(
 		batchId: number,
-		patch: { ppat_id?: number; period_year?: number; period_month?: number; nama_notaris?: string; nik_notaris?: string }
+		patch: {
+			ppat_id?: number;
+			period_year?: number;
+			period_month?: number;
+			nama_notaris?: string;
+			nik_notaris?: string;
+			manual_jenis_counts?: Record<string, number>;
+		}
 	): Promise<ReportBatch> {
 		this.requireAuth(['PKD']);
 		const updated = await this.apiJson<ReportBatch>(`/batches/${batchId}`, {
@@ -1457,10 +1464,56 @@ class AppService {
 		});
 	}
 
+	async downloadComplianceExcel(
+		year: number,
+		sectionIds: SectionKey[] = [],
+		ppatIds: number[] = []
+	): Promise<string> {
+		this.requireAuth(['PENGAWASAN', 'PKD']);
+		const params = new URLSearchParams({ year: String(year) });
+		if (sectionIds.length) params.set('section_id', sectionIds.join(','));
+		if (ppatIds.length) params.set('ppat_ids', ppatIds.join(','));
+		const { filename } = await this.downloadViaFetch(
+			`/dashboard/compliance/export?${params.toString()}`,
+			`Kepatuhan_Pelaporan_PPAT_${year}.xlsx`
+		);
+		this.showToast(`Download selesai: ${filename}`, 'success');
+		return filename;
+	}
+
+	async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+		this.requireAuth(['PELAYANAN', 'PENGAWASAN', 'PKD']);
+		await this.apiJson('/auth/change-password', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+		});
+		this.showToast('Password berhasil diperbarui.', 'success');
+	}
+
 	async downloadAdminTemplate(kind: 'ar' | 'wp'): Promise<string> {
 		this.requireAuth(['PKD']);
 		const fallback = kind === 'ar' ? 'Contoh_Import_Master_AR.xlsx' : 'Contoh_Import_Master_WP.xlsx';
 		const { filename } = await this.downloadViaFetch(`/admin/${kind}/template`, fallback);
+		return filename;
+	}
+
+	async downloadAdminExport(
+		kind: 'ar' | 'wp',
+		opts: { search?: string; section_id?: string; ar_id?: string } = {}
+	): Promise<string> {
+		this.requireAuth(['PKD']);
+		const params = new URLSearchParams();
+		if (opts.search?.trim()) params.set('search', opts.search.trim());
+		if (opts.section_id) params.set('section_id', opts.section_id);
+		if (opts.ar_id) params.set('ar_id', opts.ar_id);
+		const qs = params.toString();
+		const fallback = kind === 'ar' ? 'Master_File_AR.xlsx' : 'Master_File_WP.xlsx';
+		const { filename } = await this.downloadViaFetch(
+			`/admin/${kind}/export${qs ? `?${qs}` : ''}`,
+			fallback
+		);
+		this.showToast(`Download selesai: ${filename}`, 'success');
 		return filename;
 	}
 

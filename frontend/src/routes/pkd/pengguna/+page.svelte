@@ -430,6 +430,17 @@
 							</td>
 							<td>
 								<span class="pill">{u.role}</span>
+								{#if u.role === 'PENGAWASAN'}
+									{#if arList.some((a) => a.user_id === u.id)}
+										<span class="cell-sub" style="color: var(--positive); font-size: 11px;">
+											AR: {arList.find((a) => a.user_id === u.id)?.nama}
+										</span>
+									{:else}
+										<span class="pill warn" style="margin-top: 4px; font-size: 10.5px;">
+											Belum taut AR (se-seksi)
+										</span>
+									{/if}
+								{/if}
 							</td>
 							<td>{u.section_name ?? '—'}</td>
 							<td class="num">{formatDateTimeID(u.last_login_at)}</td>
