@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { appService } from '$lib/api/store.svelte';
 	import Brand from '$lib/components/Brand.svelte';
@@ -10,6 +11,51 @@
 	let showPassword = $state(false);
 	let errorMessage = $state('');
 	let submitting = $state(false);
+
+	// Restrained interactive tilt on the decorative dashboard preview (single transform owner)
+	let stageEl = $state<HTMLDivElement | null>(null);
+	let tiltEl = $state<HTMLDivElement | null>(null);
+
+	onMount(() => {
+		if (!stageEl || !tiltEl) return;
+		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const finePointer = window.matchMedia('(pointer: fine)').matches;
+		if (reduced || !finePointer) return;
+
+		let rafId = 0;
+		let targetRx = 0;
+		let targetRy = 0;
+		const el = stageEl;
+		const target = tiltEl;
+
+		const apply = () => {
+			rafId = 0;
+			target.style.transform = `perspective(1100px) rotateX(${targetRx.toFixed(2)}deg) rotateY(${targetRy.toFixed(2)}deg)`;
+		};
+
+		const onMove = (e: PointerEvent) => {
+			const rect = el.getBoundingClientRect();
+			const nx = (e.clientX - rect.left) / rect.width - 0.5;
+			const ny = (e.clientY - rect.top) / rect.height - 0.5;
+			targetRy = nx * 6;
+			targetRx = -ny * 5;
+			if (!rafId) rafId = requestAnimationFrame(apply);
+		};
+
+		const onLeave = () => {
+			targetRx = 0;
+			targetRy = 0;
+			if (!rafId) rafId = requestAnimationFrame(apply);
+		};
+
+		el.addEventListener('pointermove', onMove);
+		el.addEventListener('pointerleave', onLeave);
+		return () => {
+			el.removeEventListener('pointermove', onMove);
+			el.removeEventListener('pointerleave', onLeave);
+			if (rafId) cancelAnimationFrame(rafId);
+		};
+	});
 
 	async function signIn() {
 		if (submitting) return;
@@ -37,13 +83,20 @@
 			<h1>Pengelolaan laporan<br />bulanan <span>PPAT</span></h1>
 			<p>Validasi berkas, pantau transaksi, dan kelola arsip laporan PPAT di KPP Pratama Batulicin.</p>
 		</div>
-		<img
-			class="dashboard-preview"
-			src="/dashboard-pengawasan.webp"
-			alt="Contoh dashboard Pengawasan SIPPAT dengan data simulasi dan grafik tren pelaporan bulanan PPAT"
-			width="1788"
-			height="1088"
-		/>
+		<div class="preview-entrance" bind:this={stageEl}>
+			<div class="preview-tilt" bind:this={tiltEl}>
+				<div class="preview-frame">
+					<img
+						class="dashboard-preview"
+						src="/dashboard-pengawasan.webp"
+						alt="Contoh dashboard Pengawasan SIPPAT dengan data simulasi dan grafik tren pelaporan bulanan PPAT"
+						width="1788"
+						height="1088"
+					/>
+					<span class="preview-sheen" aria-hidden="true"></span>
+				</div>
+			</div>
+		</div>
 	</div>
 
 	<section class="access" aria-labelledby="login-title">
@@ -122,6 +175,8 @@
 		background: white;
 	}
 	.scene {
+		position: relative;
+		overflow: hidden;
 		background: var(--navy);
 		color: white;
 		display: flex;
@@ -133,12 +188,69 @@
 		min-height: 640px;
 		--logo-size: 44px;
 	}
-	.dashboard-preview {
+	.intro {
+		animation: introRise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	}
+	.preview-entrance {
 		width: min(100%, 76svh);
-		height: auto;
 		align-self: center;
+		animation: previewRise 720ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+	}
+	.preview-tilt {
+		transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+		will-change: transform;
+	}
+	.preview-frame {
+		position: relative;
 		border-radius: 14px;
-		box-shadow: 0 0 0 5px #ffffff24, 0 12px 32px #00112b4d;
+		overflow: hidden;
+		box-shadow: 0 0 0 5px #ffffff24, 0 18px 42px #00112b66;
+		animation: previewFloat 6.5s ease-in-out 900ms infinite;
+		will-change: transform;
+	}
+	.dashboard-preview {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+	.preview-sheen {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		background: linear-gradient(
+			115deg,
+			transparent 34%,
+			rgba(255, 255, 255, 0.16) 48%,
+			rgba(255, 255, 255, 0.04) 54%,
+			transparent 66%
+		);
+		transform: translateX(-120%);
+		animation: previewSheen 7.5s ease-in-out 1.2s infinite;
+	}
+	@keyframes introRise {
+		from { opacity: 0; transform: translateY(14px); }
+		to { opacity: 1; transform: translateY(0); }
+	}
+	@keyframes previewRise {
+		from { opacity: 0; transform: translateY(22px) scale(0.975); }
+		to { opacity: 1; transform: translateY(0) scale(1); }
+	}
+	@keyframes previewFloat {
+		0%, 100% { transform: translateY(0); }
+		50% { transform: translateY(-7px); }
+	}
+	@keyframes previewSheen {
+		0%, 18% { transform: translateX(-120%); }
+		55%, 100% { transform: translateX(120%); }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.intro, .preview-entrance, .preview-frame, .preview-sheen {
+			animation: none;
+			opacity: 1;
+			transform: none;
+		}
+		.preview-tilt { transition: none; transform: none !important; }
+		.preview-sheen { display: none; }
 	}
 	h1 {
 		font-size: min(4vw, 6svh, 72px);
@@ -228,7 +340,8 @@
 			gap: 20px;
 			--logo-size: 36px;
 		}
-		.dashboard-preview { width: 100%; border-radius: 8px; }
+		.preview-entrance { width: 100%; }
+		.preview-frame { border-radius: 8px; }
 		.intro { display: none; }
 		.access { padding: 36px 24px 24px; }
 		form { margin-top: 28px; gap: 20px; }

@@ -327,6 +327,31 @@
 				</a>
 			{/if}
 
+			{#if appService.isLiveApi}
+				<button
+					type="button"
+					class="nav-link"
+					style="width: 100%; border: 0; background: transparent; cursor: pointer; text-align: left;"
+					onclick={() => {
+						pwError = '';
+						pwCurrent = '';
+						pwNew = '';
+						pwConfirm = '';
+						showPwModal = true;
+						mobileMenuOpen = false;
+					}}
+					title="Ganti password akun"
+				>
+					<span class="nav-link-main">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+							<rect x="4" y="11" width="16" height="9" rx="2" />
+							<path d="M8 11V8a4 4 0 0 1 8 0v3" stroke-linecap="round" />
+						</svg>
+						<span>Ganti password</span>
+					</span>
+				</button>
+			{/if}
+
 			<div class="sidebar-footer">
 				<div class="sidebar-access" title={user.section_name ?? user.role}>
 					<svg viewBox="0 0 24 24" aria-hidden="true">
@@ -419,27 +444,6 @@
 						<span>{user.nip ?? user.username}</span>
 					</div>
 				</div>
-				{#if appService.isLiveApi}
-					<button
-						type="button"
-						class="topbar-logout"
-						onclick={() => {
-							pwError = '';
-							pwCurrent = '';
-							pwNew = '';
-							pwConfirm = '';
-							showPwModal = true;
-						}}
-						title="Ganti password akun"
-						aria-label="Ganti password akun"
-					>
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-							<rect x="4" y="11" width="16" height="9" rx="2" />
-							<path d="M8 11V8a4 4 0 0 1 8 0v3" stroke-linecap="round" />
-						</svg>
-						<span class="desktop-only">Password</span>
-					</button>
-				{/if}
 				<button type="button" class="topbar-logout" onclick={handleLogout} title="Keluar dari akun">
 					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
 						<path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m1-8h11m-4-4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/>

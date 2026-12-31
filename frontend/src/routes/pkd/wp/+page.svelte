@@ -277,58 +277,62 @@
 	</div>
 {/if}
 
-<div class="scope-bar">
+<div class="scope-bar" style="align-items: flex-end; gap: 12px;">
 	<form
 		onsubmit={(e) => { e.preventDefault(); pageNum = 1; loadData(); }}
-		style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;"
+		style="display: grid; gap: 8px; flex: 1; min-width: 280px;"
 	>
-		<input
-			type="search"
-			class="control-input"
-			style="width: min(300px, 100%);"
-			placeholder="Cari NPWP/NIK, nama WP, kabupaten..."
-			bind:value={search}
-		/>
-		<MultiSelect
-			options={sectionFilterOptions}
-			selected={sectionFilter}
-			placeholder="Semua Seksi"
-			searchPlaceholder="Cari seksi..."
-			onchange={(vals) => {
-				sectionFilter = vals;
-				const allowedAr = new Set(arFilterOptions.map((o) => o.value));
-				arFilter = arFilter.filter((id) => allowedAr.has(id));
-				pageNum = 1;
-				loadData();
-			}}
-		/>
-		<MultiSelect
-			options={arFilterOptions}
-			selected={arFilter}
-			placeholder="Semua AR"
-			searchPlaceholder="Cari nama / seksi AR..."
-			onchange={(vals) => {
-				arFilter = vals;
-				pageNum = 1;
-				loadData();
-			}}
-		/>
-		<button type="submit" class="btn">Cari</button>
-		{#if sectionFilter.length || arFilter.length || search.trim()}
-			<button
-				type="button"
-				class="btn-link"
-				onclick={() => {
-					search = '';
-					sectionFilter = [];
-					arFilter = [];
+		<div style="display: flex; gap: 8px; align-items: center; flex-wrap: nowrap;">
+			<input
+				type="search"
+				class="control-input"
+				style="width: min(360px, 100%);"
+				placeholder="Cari NPWP/NIK, nama WP, kabupaten..."
+				bind:value={search}
+			/>
+			<button type="submit" class="btn">Cari</button>
+		</div>
+		<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+			<MultiSelect
+				options={sectionFilterOptions}
+				selected={sectionFilter}
+				placeholder="Semua Seksi"
+				searchPlaceholder="Cari seksi..."
+				onchange={(vals) => {
+					sectionFilter = vals;
+					const allowedAr = new Set(arFilterOptions.map((o) => o.value));
+					arFilter = arFilter.filter((id) => allowedAr.has(id));
 					pageNum = 1;
 					loadData();
 				}}
-			>
-				Reset
-			</button>
-		{/if}
+			/>
+			<MultiSelect
+				options={arFilterOptions}
+				selected={arFilter}
+				placeholder="Semua AR"
+				searchPlaceholder="Cari nama / seksi AR..."
+				onchange={(vals) => {
+					arFilter = vals;
+					pageNum = 1;
+					loadData();
+				}}
+			/>
+			{#if sectionFilter.length || arFilter.length || search.trim()}
+				<button
+					type="button"
+					class="btn-link"
+					onclick={() => {
+						search = '';
+						sectionFilter = [];
+						arFilter = [];
+						pageNum = 1;
+						loadData();
+					}}
+				>
+					Reset
+				</button>
+			{/if}
+		</div>
 	</form>
 	<span class="scope-spacer"></span>
 	<span class="stamp num">{formatInt(total)} WP terdaftar</span>
